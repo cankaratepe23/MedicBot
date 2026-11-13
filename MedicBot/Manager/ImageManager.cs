@@ -33,12 +33,11 @@ public class ImageManager : IImageManager
             throw new ArgumentException($"Filename: {imageName} has invalid characters.");
         }
 
-        if (url.IndexOf('?') != -1)
-        {
-            url = url[..url.IndexOf('?')];
-        }
+        // Keep the query string: Discord attachment URLs only work with their signature parameters (ex, is, hm).
+        // AudioManager.AddAsync got the same fix in c60f027.
+        var fileExtension = Path.GetExtension(new Uri(url).AbsolutePath);
 
-        if (url.LastIndexOf('.') == -1 || string.IsNullOrWhiteSpace(url[url.LastIndexOf('.')..]))
+        if (string.IsNullOrEmpty(fileExtension))
         {
             Log.Warning("Discord attachment doesn't have a file extension");
             throw new ArgumentException(
@@ -51,7 +50,6 @@ public class ImageManager : IImageManager
             throw new ImageExistsException($"An Image with the name {imageName} already exists.");
         }
 
-        var fileExtension = url[url.LastIndexOf('.')..];
         Log.Information("Detected file extension: {FileExtension}", fileExtension);
         var fileName = imageName + fileExtension;
         var filePath = string.Join('/', _imagesPath, fileName);
@@ -60,12 +58,15 @@ public class ImageManager : IImageManager
             var httpClient = _httpClientFactory.CreateClient();
             Log.Information("Downloading file to {FilePath}", filePath);
             await using var stream = await httpClient.GetStreamAsync(url);
-            await using var fileStream = File.OpenWrite(filePath);
+            // File.Create truncates a leftover file with the same name. File.OpenWrite did not, so a shorter
+            // download kept the old file's trailing bytes.
+            await using var fileStream = File.Create(filePath);
             await stream.CopyToAsync(fileStream);
             await fileStream.FlushAsync();
         }
 
-        if (new FileInfo(filePath).Length > 500 * 1024)
+        if (new FileInfo(filePath).Length > 500 * 1024
+            && !KeepOriginalExtensions.Contains(fileExtension, StringComparer.OrdinalIgnoreCase))
         {
             Log.Information("File size larger than 500KB, converting to WebP");
             var originalFilePath = filePath;
@@ -77,10 +78,16 @@ public class ImageManager : IImageManager
         _imageRepository.Add(new ReactionImage() { Name = imageName, Path = filePath, OwnerId = userId });
     }
 
+    // Large files with these extensions are stored as they are:
+    // - GIF: MagickImage reads only the first frame, so the WebP lost the animation.
+    // - WebP: the conversion wrote onto the original file, and AddAsync then deleted it.
+    private static readonly string[] KeepOriginalExtensions = { ".gif", ".webp" };
+
     private static async Task<string> ConvertImageAsync(string imagePath)
     {
-        var imageName = imagePath[..imagePath.IndexOf('.')];
-        var newImagePath = imageName + ".webp";
+        // ChangeExtension replaces only the last extension. Cutting at the first '.' turned "img/my.cat.png"
+        // into "img/my.webp", which could overwrite the file of an image named "my".
+        var newImagePath = Path.ChangeExtension(imagePath, ".webp");
         using var magick = new MagickImage(imagePath);
         magick.Quality = 95;
         // Awaited, so the WebP is complete before the caller deletes the original and the image is disposed.
@@ -120,7 +127,9 @@ public class ImageManager : IImageManager
 
     public async Task<FileStream> FindAndOpenAsync(string imageName)
     {
-        var image = (await FindAsync(imageName)).FirstOrDefault();
+        // Limit 1 makes an empty name (or "?") pick a random image. With the default limit of 10 it returned
+        // all images, so "*image send" always sent the same first one.
+        var image = (await FindAsync(imageName, 1)).FirstOrDefault();
         if (image == null)
         {
             Log.Warning("No image was found with name: {Name}", imageName);

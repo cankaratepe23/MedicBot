@@ -91,7 +91,8 @@ public class AudioManager : IAudioManager
             Log.Information("Downloading: {DownloadUrl}", url);
             Log.Information("Downloading file to {FilePath}", filePath);
             await using var stream = await httpClient.GetStreamAsync(url);
-            await using var fileStream = File.OpenWrite(filePath);
+            // File.Create truncates a leftover file with the same name; File.OpenWrite did not.
+            await using var fileStream = File.Create(filePath);
             await stream.CopyToAsync(fileStream);
             await fileStream.FlushAsync();
         }
