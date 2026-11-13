@@ -69,7 +69,7 @@ public class ImageManager : IImageManager
         {
             Log.Information("File size larger than 500KB, converting to WebP");
             var originalFilePath = filePath;
-            filePath = ConvertImage(originalFilePath);
+            filePath = await ConvertImageAsync(originalFilePath);
             Log.Information("Deleting original file");
             File.Delete(originalFilePath);
         }
@@ -77,13 +77,14 @@ public class ImageManager : IImageManager
         _imageRepository.Add(new ReactionImage() { Name = imageName, Path = filePath, OwnerId = userId });
     }
 
-    private static string ConvertImage(string imagePath)
+    private static async Task<string> ConvertImageAsync(string imagePath)
     {
         var imageName = imagePath[..imagePath.IndexOf('.')];
         var newImagePath = imageName + ".webp";
         using var magick = new MagickImage(imagePath);
         magick.Quality = 95;
-        magick.WriteAsync(newImagePath);
+        // Awaited, so the WebP is complete before the caller deletes the original and the image is disposed.
+        await magick.WriteAsync(newImagePath);
         return newImagePath;
     }
 
