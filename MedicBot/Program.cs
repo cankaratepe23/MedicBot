@@ -8,6 +8,7 @@ using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Enums;
 using DSharpPlus.Interactivity.Extensions;
 using Lavalink4NET.Extensions;
+using MedicBot.Chat;
 using MedicBot.Commands;
 using MedicBot.EventHandler;
 using MedicBot.Hosting;
@@ -20,6 +21,7 @@ using MedicBot.Voice;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Logging.Console;
@@ -83,6 +85,7 @@ internal static class Program
         builder.Services.Configure<DiscordOptions>(builder.Configuration.GetSection(DiscordOptions.SectionName));
         builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
         builder.Services.Configure<ListeningOptions>(builder.Configuration.GetSection(ListeningOptions.SectionName));
+        builder.Services.Configure<ChatOptions>(builder.Configuration.GetSection(ChatOptions.SectionName));
 
         var discordOptions = builder.Configuration.GetSection(DiscordOptions.SectionName).Get<DiscordOptions>();
         if (string.IsNullOrEmpty(discordOptions?.Token))
@@ -231,6 +234,7 @@ internal static class Program
         builder.Services.AddSingleton<IUserFavoritesRepository, UserFavoritesRepository>();
         builder.Services.AddSingleton<IUserMuteRepository, UserMuteRepository>();
         builder.Services.AddSingleton<IUserPointsRepository, UserPointsRepository>();
+        builder.Services.AddSingleton<IChatSettingsRepository, ChatSettingsRepository>();
 
         // Event Handlers
         builder.Services.AddSingleton<IVoiceStateHandler, VoiceStateHandler>();
@@ -243,6 +247,15 @@ internal static class Program
         builder.Services.AddSingleton<IImageManager, ImageManager>();
         builder.Services.AddSingleton<IImportExportManager, ImportExportManager>();
         builder.Services.AddSingleton<IMiscManager, MiscManager>();
+
+        // Chat: dictionaries, iftar times and triggers
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddHttpClient(ChatWebClient.HttpClientName, ChatWebClient.Configure);
+        builder.Services.AddSingleton<ChatWebClient>();
+        builder.Services.AddSingleton<DictionaryService>();
+        builder.Services.AddSingleton<PrayerTimes>();
+        builder.Services.AddSingleton<IftarService>();
+        builder.Services.AddSingleton<TriggerService>();
 
         #region Logger Config
 
@@ -290,6 +303,9 @@ internal static class Program
             commands.RegisterCommands<ImportExportCommands>();
             commands.RegisterCommands<MiscCommands>();
             commands.RegisterCommands<ListenCommands>();
+            commands.RegisterCommands<DictionaryCommands>();
+            commands.RegisterCommands<IftarCommands>();
+            commands.RegisterCommands<TriggerCommands>();
             commands.RegisterConverter(new StringLowercaseConverter());
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
@@ -303,6 +319,7 @@ internal static class Program
             Timeout = TimeSpan.FromSeconds(15)
         });
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<ChatMessageHandler>());
 
         // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
         builder.Services.AddHostedService<DiscordBotService>();

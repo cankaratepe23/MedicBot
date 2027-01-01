@@ -291,12 +291,27 @@ public sealed class FakeDiscord
             return Results.Json(new { message = "Invalid Form Body", code = 50035 }, statusCode: 400);
         }
 
+        if ((payload["embeds"] as JsonArray ?? []).Any(e => !IsValidEmbed(e!)))
+        {
+            return Results.Json(new { message = "Invalid Form Body", code = 50035 }, statusCode: 400);
+        }
+
         var replyTo = payload["message_reference"]?["message_id"]?.ToString();
         var message = MessageJson(id, channelId, Bot, text, []);
         message["embeds"] = payload["embeds"]?.DeepClone() ?? new JsonArray();
         _messages[id] = message;
         Record(new BotAction("message", channelId, id, replyTo is null ? null : ulong.Parse(replyTo), text, payload, files));
         return Json(message.DeepClone());
+    }
+
+    private static bool IsValidEmbed(JsonNode embed)
+    {
+        var title = embed["title"]?.ToString() ?? "";
+        var description = embed["description"]?.ToString() ?? "";
+        var fields = (embed["fields"] as JsonArray ?? []).Select(f => (Name: f!["name"]!.ToString(), Value: f["value"]!.ToString())).ToList();
+        return title.Length <= 256 && description.Length <= 4096 && fields.Count <= 25 &&
+               fields.All(f => f.Name.Length is > 0 and <= 256 && f.Value.Length is > 0 and <= 1024) &&
+               title.Length + description.Length + fields.Sum(f => f.Name.Length + f.Value.Length) <= 6000;
     }
 
     private static IResult Json(JsonNode node) => Results.Text(node.ToJsonString(), "application/json");

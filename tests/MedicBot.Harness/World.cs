@@ -33,6 +33,7 @@ public sealed class World : IAsyncDisposable
     public FakeDiscord Discord { get; } = new();
     public FakeLavalink Lavalink { get; } = new();
     public FakeListener Listener { get; } = new();
+    public FakeWebServices Web { get; } = new();
     public BotProcess Bot { get; private set; } = null!;
 
     /// <summary>The server that may play every track, and one that may only play global tracks.</summary>
@@ -82,6 +83,9 @@ public sealed class World : IAsyncDisposable
         _servers.Map("/version", () => "4.2.0");
         _servers.MapPost("/listener", (HttpRequest request) => Listener.HandleRequestAsync(request));
         _servers.MapGet("/listener", (HttpContext context) => Listener.SendEventsAsync(context));
+        _servers.MapGet("/gts", (HttpRequest request) => Web.TurkishAsync(request));
+        _servers.MapGet("/api/v2/entries/en/{word}", (HttpRequest request, string word) => Web.EnglishAsync(request, word));
+        _servers.MapGet("/v1/timingsByCity/{date}", (HttpRequest request, string date) => Web.PrayerTimesAsync(request, date));
         _servers.Map("/v4/{**path}", (HttpRequest request, string path) => Lavalink.HandleRestAsync(request, path));
         await _servers.StartAsync();
         Discord.BaseUrl = new Uri(_servers.Urls.First());
@@ -212,6 +216,8 @@ public sealed class World : IAsyncDisposable
         await Database.Mutes.DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
         await Database.Tracks.UpdateManyAsync(FilterDefinition<BsonDocument>.Empty,
             Builders<BsonDocument>.Update.Set("Price", 0).Set("LastPriceUpdateAt", BsonNull.Value));
+        SetClock(null);
+        Web.Mode = ServiceMode.Works;
         _logMark = Bot.Log.Length;
     }
 
@@ -318,6 +324,21 @@ public sealed class World : IAsyncDisposable
     }
 
     public string InBotFolder(string path) => Path.Combine(Bot.Folder, path);
+
+    /// <summary>Stops the bot's clock at a time in Turkey, or lets it run again. Only for features that use TimeProvider.</summary>
+    public void SetClock(DateTime? inTurkey)
+    {
+        var file = InBotFolder("harness-clock.txt");
+        if (inTurkey is null)
+        {
+            File.Delete(file);
+            return;
+        }
+
+        // Moved into place, so the bot never reads half of it.
+        File.WriteAllText(file + ".new", new DateTimeOffset(DateTime.SpecifyKind(inTurkey.Value, DateTimeKind.Unspecified), TimeSpan.FromHours(3)).UtcTicks.ToString());
+        File.Move(file + ".new", file, true);
+    }
 
     #endregion
 

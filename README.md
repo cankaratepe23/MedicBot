@@ -63,6 +63,19 @@ These can also be set in Docker (`--env` / `env_file`), systemd (`Environment=`)
 
 `appsettings.Development.json` contains placeholder values set to `SET_VIA_USER_SECRETS`. You can replace these with actual values for local development, but **do not commit actual secrets to git**.
 
+## Chat features
+
+| Command | Effect |
+|---|---|
+| `*tdk <word>` | Looks up a Turkish word in the TDK dictionary |
+| `*define <word>` | Looks up an English word |
+| `*iftar on`, `*iftar off` | Turns answers to questions like "iftara ne kadar kaldı" on or off in this server. They are on by default |
+| `*trigger add <phrase> \| <reply>` | Answers messages that contain the phrase. The reply `play: <track>` plays a track |
+| `*trigger list`, `*trigger remove <phrase>` | Shows or removes them |
+
+`*iftar` and `*trigger` need the permission to manage the server. The web services have defaults and need no key. They can be
+changed with `Chat:TurkishDictionaryUrl`, `Chat:EnglishDictionaryUrl` and `Chat:PrayerTimesUrl`.
+
 ## Testing
 
 `dotnet run --project tests/MedicBot.Harness` starts the bot against local fakes and a local database, and runs every scenario. See [tests/README.md](tests/README.md).

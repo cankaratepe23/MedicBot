@@ -45,12 +45,30 @@ namespace MedicBot.Harness.Hooks
                 // The default is the real user profile, whatever APPDATA says.
                 services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo("profile"));
 
+                services.AddSingleton<TimeProvider, HarnessClock>();
+
                 services.PostConfigure<AudioServiceOptions>(options =>
                 {
                     options.BaseAddress = fake;
                     options.WebSocketUri = new Uri($"ws://{fake.Authority}/v4/websocket");
                 });
             });
+        }
+    }
+
+    /// <summary>The time a scenario has set, or the real one. See World.SetClock.</summary>
+    internal sealed class HarnessClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            try
+            {
+                return new DateTimeOffset(long.Parse(File.ReadAllText("harness-clock.txt")), TimeSpan.Zero);
+            }
+            catch (FileNotFoundException)
+            {
+                return base.GetUtcNow();
+            }
         }
     }
 
