@@ -1,10 +1,11 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace MedicBot.Chat;
 
 /// <summary>Finds the name of a Turkish province in a message, also with an ending: "ankara'da", "izmirde".</summary>
-internal static class TurkishProvinces
+internal static partial class TurkishProvinces
 {
     public const string Default = "İstanbul";
 
@@ -27,11 +28,8 @@ internal static class TurkishProvinces
             KeyValuePair.Create("antakya", "Hatay"), KeyValuePair.Create("icel", "Mersin")
         ]));
 
-    private static readonly string[] Endings =
-        ["da", "de", "ta", "te", "daki", "deki", "taki", "teki", "dan", "den", "tan", "ten", "ya", "ye", "nin", "nun"];
-
-    // Only for longer names: "musa" and "musun" are not Muş, and "karşı" is not Kars.
-    private static readonly string[] ShortEndings = ["a", "e", "in", "un"];
+    // Other words begin like these: "musa" and "musun" are not Muş, "karşı" and "karşın" are not Kars, and "içeli" is not İçel.
+    private static readonly string[] NoShortEndings = ["mus", "kars", "icel"];
 
     /// <summary>Turkish lowercase without the Turkish letters, so that "İFTARA" and "iftara", "kaldı" and "kaldi" are equal.</summary>
     public static string Fold(string text)
@@ -65,7 +63,7 @@ internal static class TurkishProvinces
         foreach (var (name, province) in Provinces)
         {
             if (word.StartsWith(name, StringComparison.Ordinal) &&
-                (Endings.Contains(word[name.Length..]) || (name.Length > 4 && ShortEndings.Contains(word[name.Length..]))))
+                (Ending().IsMatch(word[name.Length..]) || (!NoShortEndings.Contains(name) && ShortEnding().IsMatch(word[name.Length..]))))
             {
                 return province;
             }
@@ -73,4 +71,17 @@ internal static class TurkishProvinces
 
         return null;
     }
+
+    // "-dayım", "-dakiler" and "-dan", then "-lıyız" and "-lılar", then "-ya", "-yı" and "-nın". No plain "-lar": "uşaklar" are children.
+    [GeneratedRegex("""
+        ^(
+            [dt][ae] ( n | ki(l[ae]r([ae]|in)?)? | yi[mz] | y[dm]i[mksz]? | yken | sin(iz)? | l[ae]r )?
+          | l[iu] ( y[iu][mz] | s[iu]n([iu]z)? | l[ae]r([ae]|[iu]n|[iu]z)? | n[iu]n | y[ae] )?
+          | y[aeiu] | n[iu]n
+        )$
+        """, RegexOptions.IgnorePatternWhitespace)]
+    private static partial Regex Ending();
+
+    [GeneratedRegex("^([aeiu]|[iu]n)$")]
+    private static partial Regex ShortEnding();
 }

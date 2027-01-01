@@ -82,13 +82,12 @@ public class TriggerService(DiscordClient client, IChatSettingsRepository settin
 
     public async Task HandleAsync(DiscordMessage message, DiscordGuild guild, DiscordMember member)
     {
-        var triggers = await ListAsync(guild.Id);
-        if (triggers.Length == 0)
+        if (await settings.GetIfKnownAsync(guild.Id) is not { Triggers: { Length: > 0 } triggers })
         {
             return;
         }
 
-        var text = Clean(message.Content);
+        var text = new AnyCase(Clean(message.Content));
         var canPlay = guild.Channels.Values.Any(c => c.Type == DiscordChannelType.Voice && c.Users.Any(u => u.Id == client.CurrentUser.Id));
         // The longest phrase fits best. Only one answer per message.
         foreach (var trigger in triggers.Where(t => Contains(text, t.Phrase)).OrderByDescending(t => t.Phrase.Length))
@@ -139,23 +138,38 @@ public class TriggerService(DiscordClient client, IChatSettingsRepository settin
         return string.Join(' ', text.Normalize(NormalizationForm.FormC).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
-    // Both ways to lower-case: a capital I is an ı in "ISPARTA", but an i in "HI".
-    private static bool IsSame(string a, string b)
+    /// <summary>
+    ///     A text in both ways to lower-case, compared letter by letter: a capital I is an ı in "ISPARTA", but an i in "HI",
+    ///     and "GOOD NIGHT IŞIL" has both. Small i and ı stay different letters.
+    /// </summary>
+    private readonly record struct AnyCase(string Text)
     {
-        return a.ToLower(Turkish) == b.ToLower(Turkish) || a.ToLowerInvariant() == b.ToLowerInvariant();
-    }
+        private readonly string _turkish = Text.ToLower(Turkish), _invariant = Text.ToLowerInvariant();
 
-    private static bool Contains(string text, string phrase)
-    {
-        return ContainsWords(text.ToLower(Turkish), phrase.ToLower(Turkish)) || ContainsWords(text.ToLowerInvariant(), phrase.ToLowerInvariant());
-    }
-
-    private static bool ContainsWords(string text, string phrase)
-    {
-        for (var start = 0; (start = text.IndexOf(phrase, start, StringComparison.Ordinal)) >= 0; start++)
+        public bool HasAt(int start, AnyCase other)
         {
-            var end = start + phrase.Length;
-            if ((start == 0 || !IsInsideWord(text[start - 1], phrase[0])) && (end == text.Length || !IsInsideWord(phrase[^1], text[end])))
+            for (var i = 0; i < other.Text.Length; i++)
+            {
+                if (_turkish[start + i] != other._turkish[i] && _invariant[start + i] != other._invariant[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    private static bool IsSame(string a, string b) => a.Length == b.Length && new AnyCase(a).HasAt(0, new AnyCase(b));
+
+    private static bool Contains(AnyCase message, string wanted)
+    {
+        var phrase = new AnyCase(wanted);
+        var text = message.Text;
+        for (var start = 0; start + wanted.Length <= text.Length; start++)
+        {
+            var end = start + wanted.Length;
+            if (message.HasAt(start, phrase) && (start == 0 || !IsInsideWord(text[start - 1], text[start])) && (end == text.Length || !IsInsideWord(text[end - 1], text[end])))
             {
                 return true;
             }

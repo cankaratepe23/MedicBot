@@ -31,13 +31,15 @@ internal sealed partial record IftarQuestion(bool IsSahur, bool AsksHowLong, str
         }
 
         var asksHowLong = HowLong().IsMatch(text);
-        if ((!asksHowLong && !When().IsMatch(text) && !WasCalled().IsMatch(text)) || NotAboutTime().IsMatch(text))
+        // With this, the rest of the message can be about anything.
+        var isClear = HowLongUntil().IsMatch(text);
+        if (!isClear && ((!asksHowLong && !When().IsMatch(text) && !WasCalled().IsMatch(text)) || NotAboutTime().IsMatch(text)))
         {
             return null;
         }
 
         var isSahur = sahur.Success && (!iftar.Success || sahur.Index < iftar.Index);
-        if (!isSahur && OtherDay().IsMatch(text))
+        if (!isSahur && !isClear && OtherDay().IsMatch(text))
         {
             // The answers are about today. In the evening, "tomorrow's sahur" is the next one anyway.
             return null;
@@ -63,6 +65,14 @@ internal sealed partial record IftarQuestion(bool IsSahur, bool AsksHowLong, str
 
     [GeneratedRegex(@"\b(ne ?kadar|kac (saat|dakika|dakka|dk|kaldi|var)|kal(di|mis) ?mi)\b")]
     private static partial Regex HowLong();
+
+    // "iftara ne kadar kaldı", "ne kadar var iftara", "iftara çok kaldı mı", but not "yarın iftara ne kadar var".
+    [GeneratedRegex("""
+        (?<!\b(yarin(ki)?|dun(ku)?)\ )\b(iftar(imiz)?a|aksam\ ezanina|sahura|imsa[kg]a)\ ((?!yarin|dun)\w+\ )?
+            ( (ne\ ?kadar|kac\ (saat|dakika|dakka|dk))\ (daha\ )?(kaldi|kalmis|var) | (cok|az)\ kal(di|mis)\ ?mi )\b
+        | \b(ne\ ?kadar|kac\ (saat|dakika|dakka|dk))\ (daha\ )?(kaldi|kalmis|var)\ (iftar(imiz)?a|aksam\ ezanina|sahura|imsa[kg]a)\b
+        """, RegexOptions.IgnorePatternWhitespace)]
+    private static partial Regex HowLongUntil();
 
     [GeneratedRegex(@"\b(kac|kac(ta|da)\w*|ne ?zaman)\b")]
     private static partial Regex When();

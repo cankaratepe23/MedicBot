@@ -108,10 +108,51 @@ public static class ChatScenarios
                 Check.That(w.Web.Requests.Any(r => r.StartsWith(province + " ")), $"The service was not asked for {province}.");
             }
         }),
+        ("chat: a question that starts with the name of the iftar command is answered", async w =>
+        {
+            const string expected = "Akşam ezanı 18:36 saatinde okunuyor, yani 2 saat 5 dakika kaldı.";
+            await AnswersAsync(w, Afternoon, $"<@{FakeDiscord.Bot.Id}> iftar kaçta", expected);
+            await AnswersAsync(w, Afternoon, $"<@{FakeDiscord.Bot.Id}> iftar ne zaman ankara", "Ankara: Akşam ezanı 18:21");
+            await w.ExpectTextAsync(w.Alice, $"<@{FakeDiscord.Bot.Id}> iftar off", "permission");
+            await w.ExpectTextAsync(w.Alice, $"<@{FakeDiscord.Bot.Id}> iftar çok güzeldi", "permission");
+        }),
+        ("chat: other words around an iftar question do not stop the answer", async w =>
+        {
+            foreach (var question in new[]
+                     {
+                         "iftara ne kadar kaldı yarın sınav var", "iftara ne kadar kaldı, bu arada yarın maç var", "iftara ne kadar kaldı menüde ne var",
+                         "dün çok zordu, iftara daha ne kadar var", "ne kadar kaldı iftara yarın tutmayacağım", "iftara çok kaldı mı kaç kişiyiz"
+                     })
+            {
+                await AnswersAsync(w, Afternoon, question, "Akşam ezanı 18:36 saatinde okunuyor, yani 2 saat 5 dakika kaldı.");
+            }
+        }),
+        ("chat: provinces can have any usual ending", async w =>
+        {
+            foreach (var (text, province) in new[]
+                     {
+                         ("ankaradayım iftara ne kadar kaldı", "Ankara"), ("izmirdeyiz iftar kaçta", "İzmir"), ("ankaralılar iftar kaçta", "Ankara"),
+                         ("vanın iftar saati kaç", "Van"), ("KARSTAYIZ iftar kaçta", "Kars"), ("bursadakiler iftar kaçta", "Bursa"),
+                         ("konyalıyım iftar ne zaman", "Konya"), ("trabzondayken iftar kaçtaydı", "Trabzon"), ("adanadasınız iftar kaçta", "Adana")
+                     })
+            {
+                await AnswersAsync(w, Afternoon, text, $"{province}: ");
+            }
+
+            // Words that only look like a province with an ending.
+            foreach (var word in new[] { "biliyor musunuz", "buna karşın", "karşıdakiler", "uşaklar", "su içelim", "vandallar", "aydınlık", "bölün" })
+            {
+                w.SetClock(Afternoon.AddMilliseconds(-++_questions));
+                Check.Equal("Akşam ezanı 18:36 saatinde okunuyor, yani 2 saat 5 dakika kaldı.",
+                    (await w.AskAsync(w.Alice, $"{word} iftara ne kadar kaldı")).Text, $"Answer with '{word}'");
+            }
+        }),
         ("chat: iftar questions work in direct messages", async w =>
         {
             w.SetClock(Afternoon);
             Check.Contains("18:36", (await w.AskInAsync(w.Alice.Id, w.Alice, "iftar kaçta")).Text, "Answer in a direct message");
+            w.SetClock(Afternoon.AddMilliseconds(-1));
+            Check.Contains("18:36", (await w.AskInAsync(w.Alice.Id, w.Alice, $"<@{FakeDiscord.Bot.Id}> iftar kaçta")).Text, "Answer after a mention");
         }),
         ("chat: only real iftar questions are answered", async w =>
         {
@@ -122,7 +163,7 @@ public static class ChatScenarios
                 foreach (var text in new[]
                          {
                              "iftar çok güzeldi", "ne kadar kaldı", "ezan kaçta", "öğle ezanı okundu mu", "iftara kaç kişi geliyor", "iftar menüsü ne kadar",
-                             "iftarlık kaç lira", "yarın iftar kaçta", "iftardan yemek kaldı mı", "*iftara ne kadar kaldı", "$iftara ne kadar kaldı",
+                             "iftarlık kaç lira", "yarın iftar kaçta", "yarın iftara ne kadar kaldı", "iftara yarın ne kadar var", "iftara ne kadar para kaldı", "iftardan yemek kaldı mı", "*iftara ne kadar kaldı", "$iftara ne kadar kaldı",
                              "iftara ne kadar kaldı " + new string('a', 120)
                          })
                 {
@@ -188,6 +229,25 @@ public static class ChatScenarios
             await w.ExpectThumbsUpAsync(w.Owner, "*trigger remove hi bob");
             Check.Equal(3, w.Discord.ActionsSince(answers).Count, "Answers to the remove commands");
             await w.ExpectTextAsync(w.Owner, "*trigger list", "no triggers");
+        }),
+        ("chat: triggers match capitals from Turkish and English keyboards", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger add good night ışıl | sleep well");
+            var minute = 0;
+            foreach (var text in new[] { "good night ışıl", "GOOD NIGHT IŞIL", "GOOD NİGHT IŞIL", "ok Good Night Işıl!" })
+            {
+                w.SetClock(Afternoon.AddMinutes(++minute));
+                await w.ExpectTextAsync(w.Alice, text, "sleep well");
+            }
+
+            w.SetClock(Afternoon.AddMinutes(++minute));
+            await w.ExpectSilenceAsync(async () =>
+            {
+                await w.Discord.SayAsync(w.Alice, World.Text, "good night işil");
+                await w.Discord.SayAsync(w.Alice, World.Text, "GOOD NIGHT IŞILDAK");
+            }, "other letters and longer words");
+            await w.ExpectTextAsync(w.Owner, "*trigger add GOOD NIGHT IŞIL | sleep well", "already");
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger remove GOOD NIGHT IŞIL");
         }),
         ("chat: a trigger answers once per channel every 30 seconds, with one of its replies", async w =>
         {
@@ -286,6 +346,65 @@ public static class ChatScenarios
             await w.ExpectTextAsync(w.Owner, "*iftar", "**off**");
             await w.ExpectThumbsUpAsync(w.Owner, "*trigger remove selam millet");
             await w.ExpectThumbsUpAsync(w.Owner, "*iftar on");
+        }),
+        ("chat: ordinary messages are handled while the settings cannot be read", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger add selam millet | aleyküm selam");
+            // A view that always fails stands in for a database that does not answer.
+            await w.Database.Db.RenameCollectionAsync("chatSettings", "chatSettingsAside");
+            await w.Database.Db.RunCommandAsync<BsonDocument>(
+                """{ create: "chatSettings", viewOn: "botSettings", pipeline: [{ $addFields: { Broken: { $toInt: "no number" } } }] }""");
+            await w.StartBotAsync();
+            w.SetClock(Afternoon);
+            for (var i = 0; i < 10; i++)
+            {
+                await w.Discord.SayAsync(w.Alice, World.Text, "selam millet");
+            }
+
+            await w.ExpectTextAsync(w.Alice, "iftar kaçta", "18:36");
+            await w.ExpectTextAsync(w.Owner, "*iftar off", "database does not answer");
+            await w.SettleAsync();
+            Check.Equal(1, w.Bot.Log.Split("could not be loaded").Length - 1, "Log entries about the settings");
+            Check.That(!w.Bot.Log.Contains("could not be answered"), "An ordinary message failed.");
+
+            await w.Database.Db.DropCollectionAsync("chatSettings");
+            await w.Database.Db.RenameCollectionAsync("chatSettingsAside", "chatSettings");
+            w.SetClock(Afternoon.AddMinutes(1));
+            await w.ExpectTextAsync(w.Alice, "selam millet", "aleyküm selam");
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger remove selam millet");
+        }),
+        ("chat: iftar questions do not wait long for the settings", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*iftar on");
+            await w.Database.Db.RenameCollectionAsync("chatSettings", "chatSettingsAside");
+            await w.Database.Db.RunCommandAsync<BsonDocument>("""
+                { create: "chatSettings", viewOn: "botSettings", pipeline: [{ $limit: 1 },
+                  { $addFields: { Slow: { $function: { body: "function() { sleep(6000); return 1; }", args: [], lang: "js" } } } }] }
+                """);
+            await w.StartBotAsync();
+            w.SetClock(Afternoon);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await w.ExpectTextAsync(w.Alice, "iftar kaçta", "18:36");
+            Check.That(watch.ElapsedMilliseconds is > 1500 and < 4000, $"The answer took {watch.ElapsedMilliseconds} ms.");
+            await w.Database.Db.DropCollectionAsync("chatSettings");
+            await w.Database.Db.RenameCollectionAsync("chatSettingsAside", "chatSettings");
+            await w.StartBotAsync();
+        }),
+        ("chat: broken settings of one server do not touch the others", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger add selam millet | aleyküm selam");
+            var broken = new BsonDocument { { "_id", (long)w.Outside.Id }, { "Triggers", "not a list" } };
+            var settings = w.Database.Db.GetCollection<BsonDocument>("chatSettings");
+            await settings.ReplaceOneAsync(new BsonDocument("_id", (long)w.Outside.Id), broken, new ReplaceOptions { IsUpsert = true });
+            await w.StartBotAsync();
+            w.SetClock(Afternoon);
+            await w.ExpectTextAsync(w.Alice, "selam millet", "aleyküm selam");
+            Check.Contains("18:36", (await w.AskInAsync(World.OutsideText, w.Alice, "iftar kaçta")).Text, "Answer in the server with broken settings");
+            Check.Contains("database does not answer", (await w.AskInAsync(World.OutsideText, w.Owner, "*iftar off")).Text, "Answer to a change");
+            Check.Equal(broken, await settings.Find(new BsonDocument("_id", (long)w.Outside.Id)).FirstAsync(), "The broken settings, which nobody may overwrite");
+            await settings.DeleteOneAsync(new BsonDocument("_id", (long)w.Outside.Id));
+            await w.ExpectThumbsUpAsync(w.Owner, "*trigger remove selam millet");
+            await w.StartBotAsync();
         })
     ];
 

@@ -16,14 +16,23 @@ public class IftarService(IChatSettingsRepository settings, PrayerTimes prayerTi
     public Task SetOnAsync(ulong guildId, bool isOn) => settings.ChangeAsync(guildId, s => s with { IsIftarOff = !isOn });
 
     /// <param name="guildId">Null in direct messages, which have no switch.</param>
-    public async Task HandleAsync(DiscordMessage message, ulong? guildId)
+    /// <returns>False if the message is not a question about iftar or sahur.</returns>
+    public async Task<bool> HandleAsync(DiscordMessage message, ulong? guildId)
     {
-        if (IftarQuestion.Parse(message.Content) is { } question && (guildId is null || await IsOnAsync(guildId.Value)) &&
-            _channels.TryUse(message.ChannelId))
+        if (IftarQuestion.Parse(message.Content) is not { } question)
+        {
+            return false;
+        }
+
+        // On is the default, also while the database does not answer.
+        var isOff = guildId is not null && await settings.GetIfKnownAsync(guildId.Value) is { IsIftarOff: true };
+        if (!isOff && _channels.TryUse(message.ChannelId))
         {
             var answer = await AnswerAsync(question) ?? Unavailable;
             await message.RespondQuietlyAsync(question.Province is null ? answer : $"{question.Province}: {answer}");
         }
+
+        return true;
     }
 
     private async Task<string?> AnswerAsync(IftarQuestion question)
