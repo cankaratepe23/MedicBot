@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <!-- Compile only: at run time the bot's own copy is used. -->
+        <PackageReference Include="Lavalink4NET" Version="4.2.2" ExcludeAssets="runtime" />
+    </ItemGroup>
+
+</Project>
