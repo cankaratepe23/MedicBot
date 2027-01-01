@@ -30,6 +30,8 @@ docker pull mongodb/mongodb-atlas-local:8.0.28
 | MongoDB and search | Real, in a local container. Each run uses a new database and deletes it afterwards |
 | Discord REST API, gateway and CDN | `FakeDiscord.cs` |
 | Lavalink | `FakeLavalink.cs`. It records which file the bot started, and whether the voice connection was up by then |
+| Dictionaries and prayer times | `FakeWebServices.cs` |
+| Clock | Real, but a scenario can set it with `World.SetClock`, for features that use `TimeProvider` |
 
 `MedicBot.Harness.Hooks` is loaded into the bot process through `DOTNET_STARTUP_HOOKS`. It sends Discord and Lavalink
 traffic to the fakes, blocks every other outgoing web request, and stops the bot if its database is not on this PC.

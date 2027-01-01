@@ -575,6 +575,8 @@ public static class Scenarios
             await w.ExpectTextAsync(w.Owner, "*setting get deneme", "does not exist");
         }),
 
+        ..ChatScenarios.All,
+
         // Web API
         ("api: needs a login", async w =>
         {
@@ -813,7 +815,7 @@ public static class Scenarios
         await Wait.UntilAsync("the listener to leave", () => w.Listener.Joined is null);
     }
 
-    private static async Task LeaveIfJoinedAsync(World w)
+    internal static async Task LeaveIfJoinedAsync(World w)
     {
         if (w.Home.VoiceChannelOfUser.ContainsKey(FakeDiscord.Bot.Id))
         {

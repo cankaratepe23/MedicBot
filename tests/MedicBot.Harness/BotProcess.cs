@@ -71,6 +71,10 @@ public sealed class BotProcess : IAsyncDisposable
         start.Environment["MedicBot_Listening__Program"] = "dotnet";
         start.Environment["MedicBot_Listening__Arguments"] = $"\"{typeof(BotProcess).Assembly.Location}\" {FakeListener.Argument} {harnessUrl}";
         start.Environment["MedicBot_Listening__Token"] = FakeListener.Token;
+        foreach (var service in new[] { "TurkishDictionaryUrl", "EnglishDictionaryUrl", "PrayerTimesUrl" })
+        {
+            start.Environment[$"MedicBot_Chat__{service}"] = harnessUrl.ToString();
+        }
         foreach (var (key, value) in settings)
         {
             start.Environment[key] = value;
