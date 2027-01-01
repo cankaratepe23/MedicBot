@@ -70,7 +70,7 @@ public partial class AudioManager
         }
     }
 
-    public async Task<AudioTrack> ChangeDetailsAsync(string id, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, ulong userId)
+    public async Task<AudioTrack> ChangeDetailsAsync(string id, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, bool? isGlobal, ulong userId)
     {
         var track = FindVisibleById(id, userId) ?? throw new AudioTrackNotFoundException(id, true);
         if (!CanEdit(track, userId))
@@ -78,14 +78,20 @@ public partial class AudioManager
             throw new UnauthorizedException("You need to be the owner of this audio track to change it.");
         }
 
+        if (isGlobal is not null && isGlobal != track.IsGlobal && userId != Constants.OwnerId)
+        {
+            throw new UnauthorizedException("Only the owner of the bot decides which sounds are for every server.");
+        }
+
         return await ChangeDetailsAsync(track.Id, current =>
         {
             var cleanName = TrackText.CleanName(name, current.Name);
             return (cleanName, TrackText.CleanAliases(aliases, cleanName, current.Aliases), TrackText.CleanTags(tags, current.Tags));
-        });
+        }, isGlobal);
     }
 
-    private async Task<AudioTrack> ChangeDetailsAsync(ObjectId id, Func<AudioTrack, (string Name, List<string> Aliases, List<string> Tags)> change)
+    private async Task<AudioTrack> ChangeDetailsAsync(ObjectId id, Func<AudioTrack, (string Name, List<string> Aliases, List<string> Tags)> change,
+        bool? isGlobal = null)
     {
         AudioTrack? changed;
         await _saving.WaitAsync();
@@ -95,7 +101,7 @@ public partial class AudioManager
             var (name, aliases, tags) = change(current);
             // What the track already had is fine, even if an older track has the same name.
             ThrowIfNameTaken(name == current.Name ? null : name, aliases.Except(current.Aliases ?? []), id);
-            changed = _audioRepository.UpdateDetails(id, name, aliases, tags) ?? throw new AudioTrackNotFoundException(id.ToString(), true);
+            changed = _audioRepository.UpdateDetails(id, name, aliases, tags, isGlobal ?? current.IsGlobal) ?? throw new AudioTrackNotFoundException(id.ToString(), true);
         }
         finally
         {

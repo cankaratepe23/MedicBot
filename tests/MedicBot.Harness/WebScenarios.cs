@@ -389,6 +389,27 @@ public static class WebScenarios
             Check.That(await ShareAsync(w, w.Alice, id) != code, "A removed link came back.");
             await w.Database.Shares.DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
         }),
+        ("web: only the owner of the bot decides which sounds are for every server", async w =>
+        {
+            var id = (await w.TrackAsync("zurna iki"))!["_id"].ToString()!;
+            async Task<bool> IsGlobalAsync() => (await w.TrackAsync("zurna iki"))!["IsGlobal"].AsBoolean;
+            var before = await IsGlobalAsync();
+            try
+            {
+                Check.Equal(before, (bool)(await w.GetJsonAsync("/Audio?enriched=true", w.Alice)).AsArray().First(t => (string)t!["id"]! == id)!["isGlobal"]!, "The mark in the list");
+                Check.Equal(HttpStatusCode.Forbidden, (await ChangeAsync(w, w.Alice, id, "zurna iki", [], [], !before)).Status, "A change of the mark by the person who added it");
+                Check.Equal(before, await IsGlobalAsync(), "The mark after that");
+                Check.Equal(HttpStatusCode.OK, (await ChangeAsync(w, w.Alice, id, "zurna iki", [], [], before)).Status, "The same mark again");
+                Check.Equal(HttpStatusCode.OK, (await ChangeAsync(w, w.BotOwner, id, "zurna iki", [], [], false)).Status, "A change by the owner");
+                Check.Equal(false, await IsGlobalAsync(), "The mark after the owner changed it");
+                Check.Equal(false, (await w.GetJsonAsync("/User/@me", w.Alice))["isOwner"]!.GetValue<bool>(), "isOwner of Alice");
+                Check.Equal(true, (await w.GetJsonAsync("/User/@me", w.BotOwner))["isOwner"]!.GetValue<bool>(), "isOwner of the owner");
+            }
+            finally
+            {
+                await w.Database.Tracks.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("Name", "zurna iki"), Builders<BsonDocument>.Update.Set("IsGlobal", before));
+            }
+        }),
         ("web: a share link opens a page that is safe and says nothing about people", async w =>
         {
             const string name = "<script>alert(1)</script> \"ş\" & 'x'";
@@ -754,9 +775,15 @@ public static class WebScenarios
         return await SendAsync(w, user, "/Audio", form, sayLength);
     }
 
-    private static Task<(HttpStatusCode Status, string Text)> ChangeAsync(World w, FakeUser user, string id, string name, string[] aliases, string[] tags)
+    private static Task<(HttpStatusCode Status, string Text)> ChangeAsync(World w, FakeUser user, string id, string name, string[] aliases, string[] tags,
+        bool? isGlobal = null)
     {
         var form = new MultipartFormDataContent { { new StringContent(name), "name" } };
+        if (isGlobal is { } mark)
+        {
+            form.Add(new StringContent(mark ? "true" : "false"), "isGlobal");
+        }
+
         foreach (var (key, value) in aliases.Select(a => ("aliases", a)).Concat(tags.Select(t => ("tags", t))))
         {
             form.Add(new StringContent(value), key);

@@ -72,9 +72,9 @@ public static class SharePage
         <title>{title} - MedicBot</title>
         <meta name="robots" content="noindex, nofollow">
         <meta name="color-scheme" content="dark">
-        <meta name="theme-color" content="#14110f">
+        <meta name="theme-color" content="#1a1226">
         {head}
-        <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%23ffb02e'/%3E%3Cpath d='M9.5 7v10l8-5z' fill='%231d1206'/%3E%3C/svg%3E">
+        <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%23ffc533'/%3E%3Cpath d='M9.5 7v10l8-5z' fill='%232a1c00'/%3E%3C/svg%3E">
         <style nonce="{nonce}">{Style}</style>
         </head>
         <body>
@@ -95,12 +95,12 @@ public static class SharePage
         body {
           min-height: 100vh; min-height: 100dvh; margin: 0; padding: 24px 16px;
           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
-          background: #14110f; color: #f4ece1; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+          background: #1a1226; color: #f6f0fc; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         }
         main {
           width: 100%; max-width: 420px; padding: 36px 28px 24px;
           display: flex; flex-direction: column; align-items: center; gap: 28px;
-          background: #211c18; border-radius: 14px; text-align: center;
+          background: #251a36; border-radius: 14px; text-align: center;
         }
         h1 { margin: 0; font-size: 1.6rem; line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
         p { margin: 0; }
@@ -109,25 +109,25 @@ public static class SharePage
         #play {
           width: 128px; height: 128px; margin: 0 auto 28px; padding: 0;
           display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer;
-          background: #ffb02e; color: #1d1206; transition: transform .12s ease-out; touch-action: manipulation;
+          background: #ffc533; color: #2a1c00; transition: transform .12s ease-out; touch-action: manipulation;
         }
         #play:active { transform: scale(.95); }
         #play svg { width: 60px; height: 60px; fill: currentColor; }
         #seek {
           --done: 0%;
           -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 32px; margin: 0; cursor: pointer;
-          background: linear-gradient(to right, #ffb02e var(--done), #463c33 var(--done)) center / 100% 4px no-repeat;
+          background: linear-gradient(to right, #ffc533 var(--done), #46355f var(--done)) center / 100% 4px no-repeat;
           touch-action: none;
         }
         #seek::-webkit-slider-runnable-track { height: 32px; background: none; }
-        #seek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 9px; border-radius: 50%; background: #ffb02e; }
+        #seek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 9px; border-radius: 50%; background: #ffc533; }
         #seek::-moz-range-track { background: none; }
-        #seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #ffb02e; }
+        #seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #ffc533; }
         .times { display: flex; justify-content: space-between; font-size: .85rem; font-variant-numeric: tabular-nums; }
-        .times, .hint, footer, .download { color: #b3a594; }
+        .times, .hint, footer, .download { color: #b9a9cf; }
         .download { padding: 8px 16px; border-radius: 14px; text-underline-offset: 3px; }
-        .download:hover { color: #f4ece1; }
-        :focus-visible { outline: 2px solid #f4ece1; outline-offset: 3px; }
+        .download:hover { color: #f6f0fc; }
+        :focus-visible { outline: 2px solid #f6f0fc; outline-offset: 3px; }
         footer { font-size: .85rem; }
         @media (prefers-reduced-motion: reduce) { #play { transition: none; } }
 

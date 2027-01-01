@@ -25,6 +25,6 @@ public interface IAudioRepository
     void UpdatePrice(AudioTrack audioTrack);
 
     /// <summary>Saves only these, because a play can change the price meanwhile. Returns null if the track is gone.</summary>
-    AudioTrack? UpdateDetails(ObjectId id, string name, List<string> aliases, List<string> tags);
+    AudioTrack? UpdateDetails(ObjectId id, string name, List<string> aliases, List<string> tags, bool isGlobal);
     void Delete(ObjectId id);
 }

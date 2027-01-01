@@ -184,10 +184,11 @@ public class AudioRepository : IAudioRepository
             .Set(a => a.Price, audioTrack.Price).Set(a => a.LastPriceUpdateAt, audioTrack.LastPriceUpdateAt));
     }
 
-    public AudioTrack? UpdateDetails(ObjectId id, string name, List<string> aliases, List<string> tags)
+    public AudioTrack? UpdateDetails(ObjectId id, string name, List<string> aliases, List<string> tags, bool isGlobal)
     {
         return _collection.FindOneAndUpdate<AudioTrack>(a => a.Id == id, Builders<AudioTrack>.Update
-                .Set(a => a.Name, name).Set(a => a.Aliases, aliases).Set(a => a.Tags, tags).Set(a => a.LastModifiedAt, DateTime.UtcNow),
+                .Set(a => a.Name, name).Set(a => a.Aliases, aliases).Set(a => a.Tags, tags).Set(a => a.IsGlobal, isGlobal)
+                .Set(a => a.LastModifiedAt, DateTime.UtcNow),
             new FindOneAndUpdateOptions<AudioTrack> { ReturnDocument = ReturnDocument.After });
     }
 

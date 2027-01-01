@@ -143,7 +143,8 @@ public static class Extensions
             Id = audioTrack.Id.ToString(),
             Name = audioTrack.Name,
             Aliases = audioTrack.Aliases ?? [],
-            Tags = audioTrack.Tags ?? []
+            Tags = audioTrack.Tags ?? [],
+            IsGlobal = audioTrack.IsGlobal
         };
     }
 

@@ -286,12 +286,13 @@ public class AudioController : ControllerBase
     [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     [ProducesResponseType(typeof(AudioTrackDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ChangeDetails(string audioId, [FromForm] string? name, [FromForm] List<string?>? aliases, [FromForm] List<string?>? tags)
+    public async Task<IActionResult> ChangeDetails(string audioId, [FromForm] string? name, [FromForm] List<string?>? aliases, [FromForm] List<string?>? tags,
+        [FromForm] bool? isGlobal)
     {
         try
         {
             var userId = User.GetUserId();
-            var track = await _audioManager.ChangeDetailsAsync(audioId, name, aliases, tags, userId);
+            var track = await _audioManager.ChangeDetailsAsync(audioId, name, aliases, tags, isGlobal, userId);
             return Ok(ToEnrichedDto(track, userId, _userManager.GetFavoriteTrackIds(userId).Contains(track.Id)));
         }
         catch (Exception e)

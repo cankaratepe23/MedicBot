@@ -57,7 +57,9 @@ internal static class Program
         {
             options.AddPolicy("MedicBotPolicy", policyBuilder =>
             {
-                policyBuilder.WithOrigins(Constants.WebUiOrigin).WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials();
+                policyBuilder.WithOrigins(Constants.WebUiOrigin).WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials()
+                    // Browsers hide it from the page otherwise, and sent sounds would have no file type.
+                    .WithExposedHeaders("Content-Disposition");
                 
                 if (builder.Environment.IsDevelopment())
                 {

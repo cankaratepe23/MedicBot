@@ -11,7 +11,7 @@ public interface IAudioManager
 
     /// <summary>Adds an uploaded file. It can be moved away from <paramref name="filePath" />.</summary>
     Task<AudioTrack> AddFileAsync(string filePath, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, ulong userId);
-    Task<AudioTrack> ChangeDetailsAsync(string id, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, ulong userId);
+    Task<AudioTrack> ChangeDetailsAsync(string id, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, bool? isGlobal, ulong userId);
 
     /// <summary>Returns the tag as it is stored.</summary>
     Task<string> AddTagAsync(AudioTrack audioTrack, string tagName);
