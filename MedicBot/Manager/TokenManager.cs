@@ -10,7 +10,13 @@ namespace MedicBot.Manager;
 
 public class TokenManager : ITokenManager
 {
+    /// <summary>
+    ///     Only in share tokens: the ID of the one audio track that the token opens.
+    /// </summary>
+    public const string SharedAudioClaim = "audio";
+
     private readonly string _jwtSecret;
+    private readonly TimeSpan _shareLinkLifetime;
 
     public TimeSpan AccessTokenLifetime { get; }
     public TimeSpan RefreshTokenLifetime { get; }
@@ -20,18 +26,27 @@ public class TokenManager : ITokenManager
         _jwtSecret = authOptions.Value.JwtSecret;
         AccessTokenLifetime = authOptions.Value.AccessTokenLifetime;
         RefreshTokenLifetime = authOptions.Value.RefreshTokenLifetime;
+        _shareLinkLifetime = authOptions.Value.ShareLinkLifetime;
     }
 
     public string GenerateTemporaryToken(string userId, TimeSpan? duration = null)
     {
-        var durationValue = duration ?? AccessTokenLifetime;
+        return CreateToken(new Claim(ClaimTypes.NameIdentifier, userId), duration ?? AccessTokenLifetime);
+    }
 
+    public string GenerateShareToken(string audioId)
+    {
+        return CreateToken(new Claim(SharedAudioClaim, audioId), _shareLinkLifetime);
+    }
+
+    private string CreateToken(Claim claim, TimeSpan duration)
+    {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = Convert.FromBase64String(_jwtSecret);
         var token = tokenHandler.CreateToken(new SecurityTokenDescriptor
         {
-            Subject = new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, userId)}),
-            Expires = DateTime.UtcNow.Add(durationValue),
+            Subject = new ClaimsIdentity(new[] { claim }),
+            Expires = DateTime.UtcNow.Add(duration),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
         });
         return tokenHandler.WriteToken(token);

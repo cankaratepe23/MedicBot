@@ -385,7 +385,8 @@ public static class Scenarios
         // Web API
         ("api: needs a login", async w =>
         {
-            foreach (var path in new[] { "/Audio", "/Audio/Search?q=a", "/User/@me/Balance", $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala" })
+            foreach (var path in new[] { "/Audio", "/Audio/Search?q=a", "/User/@me/Balance", $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala",
+                         $"/Audio/JoinGuild/{w.Home.Id}", $"/Audio/JoinChannel/{World.Voice}", $"/Audio/Leave/{w.Home.Id}" })
             {
                 using var response = await w.CallApiAsync(HttpMethod.Get, path, null);
                 Check.Equal(HttpStatusCode.Unauthorized, response.StatusCode, $"GET {path} without a login");
@@ -421,6 +422,34 @@ public static class Scenarios
             Check.That((await download.Content.ReadAsByteArrayAsync()).SequenceEqual(Samples.Wav()), "The download differs from the track.");
             using var cached = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{id}", w.Alice, r => r.Headers.IfModifiedSince = download.Content.Headers.LastModified);
             Check.Equal(HttpStatusCode.NotModified, cached.StatusCode, "Second download");
+        }),
+        ("api: a share link opens its own sound and nothing else", async w =>
+        {
+            var id = (await w.TrackAsync("hoppala"))!["_id"];
+            var otherId = (await w.Database.Tracks.Find(Builders<BsonDocument>.Filter.Ne("_id", id)).FirstAsync())["_id"];
+            using var shared = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{id}/ShareToken", w.Alice);
+            Check.Equal(HttpStatusCode.OK, shared.StatusCode, "Getting a share link");
+            var token = await shared.Content.ReadAsStringAsync();
+            foreach (var (method, path, expected) in new[]
+                     {
+                         (HttpMethod.Get, $"/Audio/{id}", HttpStatusCode.OK),
+                         (HttpMethod.Head, $"/Audio/{id}", HttpStatusCode.OK),
+                         (HttpMethod.Get, $"/Audio/{otherId}", HttpStatusCode.Forbidden),
+                         (HttpMethod.Get, "/Audio", HttpStatusCode.Forbidden),
+                         (HttpMethod.Get, "/User/@me/Balance", HttpStatusCode.Forbidden),
+                         (HttpMethod.Get, "/Auth/TemporaryToken", HttpStatusCode.Forbidden),
+                         (HttpMethod.Get, $"/Audio/{otherId}/ShareToken", HttpStatusCode.Forbidden),
+                         (HttpMethod.Get, $"/Audio/Play/{w.Home.Id}", HttpStatusCode.Forbidden)
+                     })
+            {
+                using var response = await w.CallApiAsync(method, $"{path}?token={token}&audioNameOrId=hoppala", null);
+                Check.Equal(expected, response.StatusCode, $"{method} {path} with a share link");
+            }
+
+            using var anonymous = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{id}", null);
+            Check.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode, "Without the token");
+            using var missing = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{ObjectId.GenerateNewId()}/ShareToken", w.Alice);
+            Check.Equal(HttpStatusCode.NotFound, missing.StatusCode, "Sharing a track that does not exist");
         }),
         ("api: favorites and balance", async w =>
         {
