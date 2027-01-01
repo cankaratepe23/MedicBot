@@ -18,14 +18,17 @@ public class AudioController : ControllerBase
 {
     private readonly IAudioManager _audioManager;
     private readonly IUserManager _userManager;
+    private readonly ITokenManager _tokenManager;
 
-    public AudioController(IAudioManager audioManager, IUserManager userManager)
+    public AudioController(IAudioManager audioManager, IUserManager userManager, ITokenManager tokenManager)
     {
         _audioManager = audioManager;
         _userManager = userManager;
+        _tokenManager = tokenManager;
     }
 
     [HttpGet("JoinGuild/{guildId}")]
+    [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> JoinGuild(ulong guildId)
     {
         try
@@ -41,6 +44,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("JoinChannel/{channelId}")]
+    [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> JoinChannel(ulong channelId)
     {
         try
@@ -56,6 +60,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("Leave/{guildId}")]
+    [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> Leave(ulong guildId)
     {
         try
@@ -192,7 +197,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("{audioId}")]
-    [Authorize(Policy = "CombinedPolicy")]
+    [Authorize(Policy = "SharedAudioPolicy")]
     public IActionResult Get(string audioId, [FromQuery] ulong guildId)
     {
         try
@@ -238,7 +243,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpHead("{audioId}")]
-    [Authorize(Policy = "CombinedPolicy")]
+    [Authorize(Policy = "SharedAudioPolicy")]
     public IActionResult Head(string audioId, [FromQuery] ulong guildId)
     {
         try
@@ -279,6 +284,27 @@ public class AudioController : ControllerBase
         {
             return BadRequest(e.Message);
         }
+    }
+
+    [HttpGet("{audioId}/ShareToken")]
+    [Authorize(Policy = "CombinedPolicy")]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
+    public IActionResult ShareToken(string audioId)
+    {
+        try
+        {
+            if (_audioManager.FindById(audioId) is null)
+            {
+                return NotFound($"No track was found with ID: {audioId}");
+            }
+        }
+        catch (Exception e)
+        {
+            return BadRequest(e.Message);
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        return Ok(_tokenManager.GenerateShareToken(audioId));
     }
 
     private ulong GetCurrentUserId()

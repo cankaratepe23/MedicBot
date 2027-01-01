@@ -122,6 +122,11 @@ internal static class Program
                     context.Response.StatusCode = (int) HttpStatusCode.Unauthorized;
                     return Task.CompletedTask;
                 };
+                options.Events.OnRedirectToAccessDenied = context =>
+                {
+                    context.Response.StatusCode = (int) HttpStatusCode.Forbidden;
+                    return Task.CompletedTask;
+                };
                 options.Cookie.SameSite = SameSiteMode.None;
                 options.Cookie.MaxAge = TimeSpan.FromDays(7);
             })
@@ -185,6 +190,18 @@ internal static class Program
                 policy.AuthenticationSchemes.Add(JwtBearerDefaults.AuthenticationScheme);
                 policy.AuthenticationSchemes.Add(CookieAuthenticationDefaults.AuthenticationScheme);
                 policy.RequireAuthenticatedUser();
+                // A share link must not give access to the account of the person who shared it.
+                policy.RequireAssertion(context => context.User.Identities.Any(i =>
+                    i.IsAuthenticated && !i.HasClaim(c => c.Type == TokenManager.SharedAudioClaim)));
+            });
+            options.AddPolicy("SharedAudioPolicy", policy =>
+            {
+                policy.AuthenticationSchemes.Add(JwtBearerDefaults.AuthenticationScheme);
+                policy.AuthenticationSchemes.Add(CookieAuthenticationDefaults.AuthenticationScheme);
+                policy.RequireAuthenticatedUser();
+                policy.RequireAssertion(context => context.User.Identities.Any(i =>
+                    i.IsAuthenticated && (i.FindFirst(TokenManager.SharedAudioClaim)?.Value is not { } sharedId ||
+                                          sharedId == (context.Resource as HttpContext)?.GetRouteValue("audioId") as string)));
             });
         });
 
