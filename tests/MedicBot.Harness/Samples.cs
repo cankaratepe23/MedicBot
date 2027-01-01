@@ -1,0 +1,104 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+
+namespace MedicBot.Harness;
+
+/// <summary>Small files to upload.</summary>
+public static class Samples
+{
+    /// <summary>A 7z archive with "seven one.wav" and "seven two.wav".</summary>
+    public static readonly byte[] SevenZip = Convert.FromBase64String(
+        "N3q8ryccAASwpc6ykwAAAAAAAAAhAAAAAAAAAAFihangACsAIF0AKRJE6sscEwDwQ/pFeu2z0Qd21lxmKCbK31iWU5iXCgAAAACBMweuD9CHwjyfP0dBBA9xDP5n" +
+        "i0I0VCarID5ljNlPMH6PQ76fcbIxEXqXAExweHNhjsJDwSsghJ8pE/8+utnyqOz1eFdDY1o747Ru97ivcSWdMzjhR0218/121COn1p1goVr6btg/dqUXBigBCWsA" +
+        "BwsBAAEjAwEBBV0AEAAADICOCgH/aMiCAAA=");
+
+    /// <summary>A tenth of a second of a 440 Hz tone.</summary>
+    public static byte[] Wav()
+    {
+        const int rate = 48000, samples = rate / 10;
+        var data = new byte[44 + samples * 2];
+        "RIFF"u8.CopyTo(data);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), data.Length - 8);
+        "WAVEfmt "u8.CopyTo(data.AsSpan(8));
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), 16);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(20), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(22), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(24), rate);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(28), rate * 2);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(32), 2);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(34), 16);
+        "data"u8.CopyTo(data.AsSpan(36));
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(40), samples * 2);
+        for (var i = 0; i < samples; i++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(44 + i * 2), (short)(8000 * Math.Sin(2 * Math.PI * 440 * i / rate)));
+        }
+
+        return data;
+    }
+
+    /// <summary>A PNG with random pixels, which do not compress, so 500x500 is about 750 KB.</summary>
+    public static byte[] Png(int size)
+    {
+        var rows = new byte[size * (size * 3 + 1)];
+        new Random(1).NextBytes(rows);
+        for (var y = 0; y < size; y++)
+        {
+            rows[y * (size * 3 + 1)] = 0; // No row filter.
+        }
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true))
+        {
+            zlib.Write(rows);
+        }
+
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, size);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), size);
+        header[8] = 8; // Bits per channel.
+        header[9] = 2; // RGB.
+
+        using var png = new MemoryStream();
+        png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        WriteChunk(png, "IHDR"u8, header);
+        WriteChunk(png, "IDAT"u8, compressed.ToArray());
+        WriteChunk(png, "IEND"u8, []);
+        return png.ToArray();
+    }
+
+    private static void WriteChunk(Stream png, ReadOnlySpan<byte> type, byte[] data)
+    {
+        Span<byte> number = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(number, data.Length);
+        png.Write(number);
+        png.Write(type);
+        png.Write(data);
+        BinaryPrimitives.WriteUInt32BigEndian(number, Crc([.. type, .. data]));
+        png.Write(number);
+    }
+
+    private static uint Crc(byte[] data)
+    {
+        var crc = 0xFFFFFFFF;
+        foreach (var value in data)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+        }
+
+        return ~crc;
+    }
+
+    /// <summary>A file the bot must store without opening it. Only the start looks like the real format.</summary>
+    public static byte[] Opaque(string start, int length)
+    {
+        var data = new byte[length];
+        new Random(2).NextBytes(data);
+        System.Text.Encoding.ASCII.GetBytes(start).CopyTo(data, 0);
+        return data;
+    }
+}

@@ -9,7 +9,7 @@ public interface IAudioRepository
     bool NameExists(string name);
     AudioTrack? FindByNameExact(string name);
     IEnumerable<AudioTrack> FindAllByName(string searchTerm, string? tag = null, bool canGetNonGlobals = false);
-    Task<List<AudioTrack>> FindMany(string searchQuery, long limit, string? tag = null);
+    Task<List<AudioTrack>> FindMany(string searchQuery, long limit, string? tag = null, bool getNonGlobals = false);
     IEnumerable<AudioTrack> All(string? tag = null);
     Task<AudioTrack> Random(string? tag = null, bool getNonGlobals = false);
     List<AudioTrack> FindAllWithAllTags(List<string> tags);

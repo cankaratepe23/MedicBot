@@ -1,0 +1,538 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace MedicBot.Harness;
+
+/// <summary>What the bot must do, written as what people do and see.</summary>
+public static class Scenarios
+{
+    public static readonly (string Name, Func<World, Task> Run)[] All =
+    [
+        // Basics
+        ("basics: ignores normal chat, unknown commands and other bots", async w =>
+        {
+            await w.ExpectSilenceAsync(async () =>
+            {
+                await w.Discord.SayAsync(w.Alice, World.Text, "play hoppala");
+                await w.Discord.SayAsync(w.Alice, World.Text, "*nosuchcommand");
+                await w.Discord.SayAsync(w.OtherBot, World.Text, "*play hoppala");
+            }, "chat that is not a command");
+        }),
+        ("basics: help lists the commands", async w =>
+        {
+            await w.ExpectTextAsync(w.Alice, "*help", "play");
+        }),
+        ("basics: the $ prefix works too", async w =>
+        {
+            await w.ExpectTextAsync(w.Alice, "$setting get default_score", "10");
+        }),
+        ("basics: owner commands are refused for others", async w =>
+        {
+            await w.ExpectSilenceAsync(() => w.Discord.SayAsync(w.Alice, World.Text, "*shutdown"), "*shutdown from a normal user");
+            Check.That(!w.Bot.HasExited, "A normal user could shut the bot down.");
+        }),
+
+        // Joining and leaving
+        ("voice: joins the busiest channel, then leaves", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.SecondVoice);
+            await LeaveIfJoinedAsync(w);
+            await w.Discord.SayAsync(w.Alice, World.Text, "*join");
+            await BotIsInAsync(w, World.SecondVoice);
+            await w.SettleAsync();
+            await w.Discord.SayAsync(w.Alice, World.Text, "*leave");
+            await BotIsInAsync(w, null);
+        }),
+        ("voice: joins a channel by name", async w =>
+        {
+            await LeaveIfJoinedAsync(w);
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+            await BotIsInAsync(w, World.Voice);
+        }),
+        ("voice: leave without being in a channel says so and does not join", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await LeaveIfJoinedAsync(w);
+            await w.ExpectTextAsync(w.Alice, "*leave", "Not connected");
+            Check.That(!w.Home.VoiceChannelOfUser.ContainsKey(FakeDiscord.Bot.Id), "The bot joined a channel only to leave it.");
+        }),
+
+        // Playing
+        ("play: by name", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+        }),
+        ("play: the first sound after joining is not cut off", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await LeaveIfJoinedAsync(w);
+            w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(900);
+            try
+            {
+                var track = await w.PlayAsync(w.Alice, "*play hoppala");
+                Check.That(track.Audible, "The track started before the voice connection was ready.");
+            }
+            finally
+            {
+                w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(50);
+            }
+        }),
+        ("play: Turkish letters, capitals, typos and aliases", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await PlaysAsync(w, w.Alice, "*play ŞARKI", "şarkı");
+            await PlaysAsync(w, w.Alice, "*play IŞIK", "ışık");
+            await PlaysAsync(w, w.Alice, "*play hopala", "hoppala");
+            await PlaysAsync(w, w.Alice, "*play türkü", "şarkı");
+            await PlaysAsync(w, w.Alice, "*play \"zurna iki\"", "zurna iki");
+        }),
+        ("play: without a name plays a random track", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await WithoutMissingFileAsync(w, async () =>
+            {
+                var played = new HashSet<string>();
+                for (var i = 0; i < 8; i++)
+                {
+                    played.Add((await w.PlayAsync(w.Alice, "*play")).File);
+                }
+
+                Check.That(played.Count > 1, "Eight random plays were all the same track.");
+            });
+        }),
+        ("play: random track from a tag", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            for (var i = 0; i < 4; i++)
+            {
+                var name = Path.GetFileNameWithoutExtension((await w.PlayAsync(w.Alice, "*play müzik:")).File);
+                Check.That(name is "şarkı" or "ışık", $"'{name}' does not have the tag 'müzik'.");
+            }
+        }),
+        ("play: !! repeats the last track", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+            await PlaysAsync(w, w.Alice, "*play !!", "hoppala");
+        }),
+        ("play: an unknown name and a missing file both give an answer", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.ExpectTextAsync(w.Alice, "*play qqqqqqqqqq", "No track was found");
+            await w.ExpectTextAsync(w.Alice, "*play dosyasız", "does not exist");
+        }),
+        ("play: works with nobody in voice", async w =>
+        {
+            await LeaveIfJoinedAsync(w);
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+        }),
+        ("play: costs points, raises the price and is logged", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.SetPointsAsync(w.Alice, 100);
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+            await w.PlaysLoggedAsync();
+            Check.Equal(100 - 10 - 11, await w.PointsAsync(w.Alice), "Points after two plays");
+            await w.ExpectTextAsync(w.Alice, "*price hoppala", ": 12");
+        }),
+        ("play: refused without enough points", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.SetPointsAsync(w.Alice, 5);
+            await w.ExpectTextAsync(w.Alice, "*play hoppala", "enough points");
+            Check.Equal(5, await w.PointsAsync(w.Alice), "Points after a refused play");
+        }),
+        ("play: a server outside the list only gets global tracks", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Outside, World.OutsideVoice);
+            Check.Equal("adam akıllı", Path.GetFileNameWithoutExtension((await w.PlayAsync(w.Alice, "*play adam", World.OutsideText)).File), "Track");
+            var answer = await w.AskInAsync(World.OutsideText, w.Alice, "*play hoppala");
+            Check.Contains("No track was found", answer.VisibleText, "Answer for a track that is not global");
+        }),
+        ("play: a better match that is not global does not hide a global one", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Outside, World.OutsideVoice);
+            Check.Equal("zurna iki", Path.GetFileNameWithoutExtension((await w.PlayAsync(w.Alice, "*play zurna bir", World.OutsideText)).File), "Track");
+        }),
+
+        // Catalog
+        ("catalog: add, play, list and delete a track", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.ExpectThumbsUpAsync(w.Alice, "*add yeni ses", new FakeAttachment("clip.wav", Samples.Wav()));
+            Check.That(File.ReadAllBytes(w.InBotFolder("res/yeni ses.wav")).SequenceEqual(Samples.Wav()), "The stored file differs from the upload.");
+            await w.ExpectTextAsync(w.Alice, "*add yeni ses", "no attachment");
+            var again = await w.AskAsync(w.Alice, "*add yeni ses", new FakeAttachment("clip.wav", Samples.Wav()));
+            Check.Contains("already exists", again.VisibleText, "Adding the same name twice");
+            await TestDatabase.UntilSearchableAsync(w.Database.Tracks, "yeni ses");
+            await PlaysAsync(w, w.Alice, "*play yeni ses", "yeni ses");
+            await w.ExpectTextAsync(w.Alice, "*list yeni", "yeni ses");
+            await w.ExpectTextAsync(w.Alice, "*news 1", "yeni ses");
+            await w.ExpectTextAsync(w.Bob, "*delete yeni ses", "owner");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete yeni ses");
+            Check.That(!File.Exists(w.InBotFolder("res/yeni ses.wav")), "The file is still there after *delete.");
+        }),
+        ("catalog: an upload never replaces a file that is already there", async w =>
+        {
+            foreach (var (file, command, attachment, track) in new[]
+                     {
+                         ("res/artik.wav", "*add artik", new FakeAttachment("clip.wav", Samples.Wav()), "artik"),
+                         ("res/seven one.wav", "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip), "seven one")
+                     })
+            {
+                File.WriteAllText(w.InBotFolder(file), "another track");
+                await w.ExpectThumbsUpAsync(w.Alice, command, attachment);
+                Check.Equal("another track", File.ReadAllText(w.InBotFolder(file)), $"Content of {file}");
+                var added = w.InBotFolder((await w.TrackAsync(track))!["Path"].AsString);
+                Check.That(added != w.InBotFolder(file) && new FileInfo(added).Length > 0, $"The new sound of '{track}' was not stored.");
+                await w.ExpectThumbsUpAsync(w.Alice, $"*delete {track}");
+                Check.That(File.Exists(w.InBotFolder(file)) && !File.Exists(added), "Deleting the new track removed the wrong file.");
+                File.Delete(w.InBotFolder(file));
+            }
+
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
+        }),
+        ("catalog: names like .. cannot reach other folders", async w =>
+        {
+            var before = Directory.GetFiles(w.InBotFolder("res")).Length;
+            foreach (var name in new[] { "..", "." })
+            {
+                await w.ExpectTextAsync(w.Alice, $"*add {name}", "invalid", new FakeAttachment("pack.7z", Samples.SevenZip));
+            }
+
+            Check.Equal(before, Directory.GetFiles(w.InBotFolder("res")).Length, "Files in res");
+            Check.That(Directory.Exists(w.InBotFolder("img")) && Directory.Exists(w.InBotFolder("temp")), "A folder of the bot is gone.");
+        }),
+        ("catalog: a 7z archive adds every track, and skips names that exist", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Alice, "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip));
+            Check.That(await w.TrackAsync("seven one") is not null && await w.TrackAsync("seven two") is not null, "A track from the archive is missing.");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
+            File.WriteAllText(w.InBotFolder("res/seven one.wav"), "original");
+            await w.ExpectThumbsUpAsync(w.Alice, "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip));
+            Check.That(await w.TrackAsync("seven two") is not null, "The new track from the second archive is missing.");
+            Check.Equal(1L, await w.Database.Tracks.CountDocumentsAsync(new BsonDocument("Name", "seven one")), "Tracks named 'seven one'");
+            Check.Equal("original", File.ReadAllText(w.InBotFolder("res/seven one.wav")), "The existing track's file");
+            await w.ExpectTextAsync(w.Alice, "*add arsiv", "already exist", new FakeAttachment("pack.7z", Samples.SevenZip));
+            Check.Equal(0, Directory.GetFileSystemEntries(w.InBotFolder("temp")).Length, "Leftovers in temp");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete seven one");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
+        }),
+        ("catalog: recents and history show what was played", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await PlaysAsync(w, w.Alice, "*play ışık", "ışık");
+            await w.PlaysLoggedAsync();
+            await w.ExpectTextAsync(w.Alice, "*recents", "ışık");
+            await w.ExpectTextAsync(w.Alice, "*history", "ışık");
+        }),
+        ("catalog: tag a track, and cancel tagging with x", async w =>
+        {
+            await w.ExpectTextAsync(w.Alice, "*tag hoppala", "Which tag");
+            await ThinkAsync();
+            var mark = w.Discord.Mark();
+            await w.Discord.SayAsync(w.Alice, World.Text, "komik");
+            await Wait.UntilAsync("the tag to be confirmed", () => w.Discord.ActionsSince(mark).Any(a => a.Text.Contains("Added tag komik")));
+            await w.ExpectTextAsync(w.Alice, "*list komik:", "hoppala");
+            await w.ExpectTextAsync(w.Alice, "*tag hoppala", "Which tag");
+            await ThinkAsync();
+            mark = w.Discord.Mark();
+            await w.Discord.SayAsync(w.Alice, World.Text, "x");
+            await Wait.UntilAsync("tagging to be cancelled", () => w.Discord.ActionsSince(mark).Count > 0, 3);
+            Check.Equal(1, (await w.TrackAsync("hoppala"))!["Tags"].AsBsonArray.Count, "Number of tags");
+        }),
+
+        // Images
+        ("images: small images are stored as they are, sent back and deleted", async w =>
+        {
+            var png = Samples.Png(40);
+            await w.ExpectThumbsUpAsync(w.Alice, "*image add kedi", new FakeAttachment("cat.png", png));
+            Check.That(File.ReadAllBytes(w.InBotFolder("img/kedi.png")).SequenceEqual(png), "The stored image differs from the upload.");
+            await TestDatabase.UntilSearchableAsync(w.Database.Images, "kedi");
+            var answer = await w.AskAsync(w.Alice, "*image send kedi");
+            Check.That(answer.Files is [var file] && file.Content.SequenceEqual(png), "The bot did not send the image back.");
+            await DeleteImageAsync(w, "kedi");
+            Check.That(!File.Exists(w.InBotFolder("img/kedi.png")), "The image file is still there after *image delete.");
+        }),
+        ("images: a large image becomes WebP and keeps its dotted name", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Alice, "*image add mb.test", new FakeAttachment("big.png", Samples.Png(500)));
+            var webp = File.ReadAllBytes(w.InBotFolder("img/mb.test.webp"));
+            Check.Equal("WEBP", System.Text.Encoding.ASCII.GetString(webp, 8, 4), "File format");
+            Check.Equal(webp.Length - 8, BitConverter.ToInt32(webp, 4), "Size in the WebP header (the file is complete)");
+            Check.That(!File.Exists(w.InBotFolder("img/mb.test.png")) && !File.Exists(w.InBotFolder("img/mb.webp")), "An extra image file was left behind.");
+            await DeleteImageAsync(w, "mb.test");
+        }),
+        ("images: large GIF and WebP files are kept as they are", async w =>
+        {
+            foreach (var (name, extension, start) in new[] { ("gifli", ".gif", "GIF89a"), ("webpli", ".webp", "RIFF0000WEBP") })
+            {
+                var content = Samples.Opaque(start, 600 * 1024);
+                await w.ExpectThumbsUpAsync(w.Alice, $"*image add {name}", new FakeAttachment("big" + extension, content));
+                Check.That(File.ReadAllBytes(w.InBotFolder($"img/{name}{extension}")).SequenceEqual(content), $"The {extension} file was changed.");
+                await DeleteImageAsync(w, name);
+            }
+        }),
+        ("images: send without a name picks a random one", async w =>
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                await w.ExpectThumbsUpAsync(w.Alice, $"*image add resim{i}", new FakeAttachment("a.png", Samples.Png(10 + i)));
+            }
+
+            var sizes = new HashSet<int>();
+            for (var i = 0; i < 12; i++)
+            {
+                sizes.Add((await w.AskAsync(w.Alice, "*image send")).Files.Single().Content.Length);
+            }
+
+            Check.That(sizes.Count > 1, "Twelve random images were all the same one.");
+            for (var i = 0; i < 4; i++)
+            {
+                await DeleteImageAsync(w, $"resim{i}");
+            }
+        }),
+
+        // Points, mutes, settings
+        ("points: two people in voice earn points, one alone does not", async w =>
+        {
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.SetPointsAsync(w.Bob, 0);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await Task.Delay(1200);
+            await w.ExpectTextAsync(w.Alice, "*balance", "You have 0 points");
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await Task.Delay(2200);
+            await w.Discord.MoveAsync(w.Bob, w.Home, null);
+            await w.SettleAsync();
+            var (alice, bob) = (await w.PointsAsync(w.Alice), await w.PointsAsync(w.Bob));
+            Check.That(alice is 2 or 3 && bob is 2 or 3, $"After about 2 seconds together: Alice has {alice} and Bob has {bob}.");
+        }),
+        ("points: moving to another channel together keeps counting once", async w =>
+        {
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.SetPointsAsync(w.Bob, 0);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await Task.Delay(1100);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.SecondVoice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.SecondVoice);
+            await Task.Delay(1100);
+            await w.Discord.MoveAsync(w.Alice, w.Home, null);
+            await w.SettleAsync();
+            var (alice, bob) = (await w.PointsAsync(w.Alice), await w.PointsAsync(w.Bob));
+            Check.That(alice is 2 or 3 && bob is 2 or 3, $"After 1 + 1 seconds together: Alice has {alice} and Bob has {bob}.");
+        }),
+        ("points: changing the minimum number of users applies at once", async w =>
+        {
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting set min_number_of_users_needed_to_earn_points 1");
+            try
+            {
+                await Task.Delay(1200);
+                await w.Discord.MoveAsync(w.Alice, w.Home, null);
+                await w.SettleAsync();
+                Check.That(await w.PointsAsync(w.Alice) >= 1, "Alice earned nothing with a minimum of one user.");
+            }
+            finally
+            {
+                await w.ExpectThumbsUpAsync(w.Owner, "*setting set min_number_of_users_needed_to_earn_points 2");
+            }
+        }),
+        ("mute: a vote mutes, also when an older mute has ended", async w =>
+        {
+            // Bob has never been muted. The owner has a mute that ended five hours ago.
+            await w.Database.Mutes.InsertOneAsync(new BsonDocument { { "_id", (long)w.Owner.Id }, { "EndDateTime", DateTime.UtcNow.AddHours(-5) } });
+            foreach (var user in new[] { w.Alice, w.Bob, w.Owner })
+            {
+                await w.Discord.MoveAsync(user, w.Home, World.Voice);
+            }
+
+            await w.SettleAsync();
+            // Each vote takes 20 seconds, because that is how long the bot collects reactions. Run both at once.
+            await Task.WhenAll(MuteAsync(w, w.Bob, w.Owner), MuteAsync(w, w.Owner, w.Bob));
+            await w.SettleAsync();
+            await w.ExpectTextAsync(w.Bob, "*play hoppala", "muted");
+            await w.ExpectTextAsync(w.Owner, "*play hoppala", "muted");
+        }),
+        ("settings: set, get, list and delete", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting set deneme değer");
+            await w.ExpectTextAsync(w.Owner, "*setting get deneme", "değer");
+            await w.ExpectTextAsync(w.Owner, "*setting get", "default_score");
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting delete deneme");
+            await w.ExpectTextAsync(w.Owner, "*setting get deneme", "does not exist");
+        }),
+
+        // Web API
+        ("api: needs a login", async w =>
+        {
+            foreach (var path in new[] { "/Audio", "/Audio/Search?q=a", "/User/@me/Balance", $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala" })
+            {
+                using var response = await w.CallApiAsync(HttpMethod.Get, path, null);
+                Check.Equal(HttpStatusCode.Unauthorized, response.StatusCode, $"GET {path} without a login");
+            }
+        }),
+        ("api: lists, searches and plays tracks", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            var all = (await w.GetJsonAsync("/Audio", w.Alice)).AsArray();
+            Check.Equal(await w.Database.Tracks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty), all.Count, "Number of tracks");
+            var found = (await w.GetJsonAsync("/Audio/Search?q=hoppala", w.Alice)).AsArray();
+            Check.Equal("hoppala", found[0]!["name"]!.ToString(), "First search result");
+            var started = w.Lavalink.Started.Count;
+            await w.GetJsonAsync($"/Audio/Play/{w.Home.Id}?audioNameOrId={found[0]!["id"]}&searchById=true", w.Alice);
+            Check.Equal("hoppala", Path.GetFileNameWithoutExtension(w.Lavalink.Started[started].File), "Track");
+        }),
+        ("api: a refused play is an answer, not a server error", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.SetPointsAsync(w.Alice, 0);
+            using var poor = await w.CallApiAsync(HttpMethod.Get, $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala", w.Alice);
+            Check.Equal(HttpStatusCode.Forbidden, poor.StatusCode, "Without enough points");
+            Check.That((await poor.Content.ReadAsStringAsync()).Contains("point"), "The answer does not mention points.");
+            using var stranger = await w.CallApiAsync(HttpMethod.Get, $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala", w.NewUser("stranger"));
+            Check.Equal(HttpStatusCode.Forbidden, stranger.StatusCode, "For someone who is not in the server");
+            Check.That((await stranger.Content.ReadAsStringAsync()).Contains("member"), "The answer does not mention membership.");
+        }),
+        ("api: downloads a track, and 304 when it did not change", async w =>
+        {
+            var id = (await w.TrackAsync("hoppala"))!["_id"];
+            using var download = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{id}", w.Alice);
+            Check.Equal(HttpStatusCode.OK, download.StatusCode, "Download");
+            Check.That((await download.Content.ReadAsByteArrayAsync()).SequenceEqual(Samples.Wav()), "The download differs from the track.");
+            using var cached = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{id}", w.Alice, r => r.Headers.IfModifiedSince = download.Content.Headers.LastModified);
+            Check.Equal(HttpStatusCode.NotModified, cached.StatusCode, "Second download");
+        }),
+        ("api: favorites and balance", async w =>
+        {
+            var id = (await w.TrackAsync("hoppala"))!["_id"].ToString()!;
+            using (await w.CallApiAsync(HttpMethod.Post, $"/User/@me/Favorites/{id}", w.Alice))
+            {
+            }
+
+            await Wait.UntilAsync("the favorite to be saved", TimeSpan.FromSeconds(3), async () =>
+                (await w.GetJsonAsync("/User/@me/Favorites", w.Alice)).AsArray().Any(f => f!.ToString() == id));
+            using (await w.CallApiAsync(HttpMethod.Delete, $"/User/@me/Favorites/{id}", w.Alice))
+            {
+            }
+
+            await Wait.UntilAsync("the favorite to be removed", TimeSpan.FromSeconds(3), async () =>
+                (await w.GetJsonAsync("/User/@me/Favorites", w.Alice)).AsArray().Count == 0);
+            await w.SetPointsAsync(w.Alice, 123);
+            Check.Equal(123, (int)(await w.GetJsonAsync("/User/@me/Balance", w.Alice)), "Balance");
+        }),
+        ("api: the Swagger description is generated", async w =>
+        {
+            var document = await w.GetJsonAsync("/swagger/v1/swagger.json", w.Alice);
+            Check.That(document["paths"] is JsonObject { Count: > 10 }, "The Swagger document has hardly any paths.");
+        }),
+
+        // Going down and coming back
+        ("connection: works again after the gateway connection drops", async w =>
+        {
+            var connections = w.Discord.Identifies + w.Discord.Resumes;
+            w.Discord.DropConnection();
+            await Wait.UntilAsync("the bot to reconnect", () => w.Discord.Identifies + w.Discord.Resumes > connections && w.Discord.IsConnected, 20);
+            await Task.Delay(300);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+        }),
+        ("connection: starts although Discord fails at first, and stops cleanly without Lavalink", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
+            await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(10));
+            w.Discord.FailingCalls = 1;
+            w.Lavalink.IsDown = true;
+            await w.StartBotAsync();
+            Check.Equal(0, w.Discord.FailingCalls, "Failing calls left");
+            await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
+            Check.Equal(0, await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(20)) ?? -1, "Exit code without Lavalink");
+            w.Lavalink.IsDown = false;
+            await w.StartBotAsync();
+        }),
+        ("connection: shutdown ends cleanly, and a restarted bot counts people already in voice", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
+            Check.Equal(0, await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(10)) ?? -1, "Exit code after *shutdown");
+            w.Home.VoiceChannelOfUser.TryRemove(FakeDiscord.Bot.Id, out _);
+            w.Home.VoiceChannelOfUser[w.Alice.Id] = World.Voice;
+            w.Home.VoiceChannelOfUser[w.Bob.Id] = World.Voice;
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.StartBotAsync();
+            await Task.Delay(1200);
+            await w.Discord.MoveAsync(w.Alice, w.Home, null);
+            await w.SettleAsync();
+            Check.That(await w.PointsAsync(w.Alice) >= 1, "Alice was in voice when the bot started, but earned nothing.");
+        })
+    ];
+
+    private static async Task PlaysAsync(World w, FakeUser user, string command, string expected)
+    {
+        var track = await w.PlayAsync(user, command);
+        Check.Equal(expected, Path.GetFileNameWithoutExtension(track.File), $"Track for '{command}'");
+    }
+
+    private static Task BotIsInAsync(World w, ulong? channel)
+    {
+        return Wait.UntilAsync(channel is null ? "the bot to leave voice" : $"the bot to join channel {channel}",
+            () => (w.Home.VoiceChannelOfUser.TryGetValue(FakeDiscord.Bot.Id, out var current) ? current : (ulong?)null) == channel);
+    }
+
+    private static async Task LeaveIfJoinedAsync(World w)
+    {
+        if (w.Home.VoiceChannelOfUser.ContainsKey(FakeDiscord.Bot.Id))
+        {
+            await w.Discord.SayAsync(w.Alice, World.Text, "*leave");
+            await BotIsInAsync(w, null);
+            await w.SettleAsync();
+        }
+    }
+
+    private static async Task DeleteImageAsync(World w, string name)
+    {
+        var question = await w.AskAsync(w.Alice, $"*image delete {name}");
+        Check.Contains("Are you sure", question.VisibleText, $"Answer to '*image delete {name}'");
+        await ThinkAsync();
+        var mark = w.Discord.Mark();
+        await w.Discord.SayAsync(w.Alice, World.Text, "Y");
+        await Wait.UntilAsync($"image {name} to be deleted", () => w.Discord.ActionsSince(mark).Count > 0);
+        Check.Equal(0L, await w.Database.Images.CountDocumentsAsync(new BsonDocument("Name", name)), $"Images named {name}");
+    }
+
+    private static async Task MuteAsync(World w, FakeUser target, FakeUser secondVoter)
+    {
+        var mark = w.Discord.Mark();
+        await w.Discord.SayAsync(w.Alice, World.Text, $"*mute <@{target.Id}> 5");
+        BotAction? poll = null;
+        await Wait.UntilAsync("the mute vote to start",
+            () => (poll = w.Discord.ActionsSince(mark).Find(a => a.Text.StartsWith("Mute ") && a.Text.Contains($"{target.Id}>"))) is not null);
+        Check.Contains("Need 2/3 votes", poll!.Text, "Mute vote");
+        await ThinkAsync();
+        await w.Discord.ReactAsync(w.Alice, w.Home, World.Text, poll.MessageId, "👍");
+        await w.Discord.ReactAsync(secondVoter, w.Home, World.Text, poll.MessageId, "👍");
+        await Wait.UntilAsync("the vote to mute the user",
+            () => w.Discord.ActionsSince(mark).Any(a => a.Text.Contains($"{target.Id}> you have been muted")), 25);
+    }
+
+    /// <summary>The bot starts to listen for a follow-up just after its question arrives. People are never that fast.</summary>
+    private static Task ThinkAsync() => Task.Delay(200);
+
+    private static async Task WithoutMissingFileAsync(World w, Func<Task> action)
+    {
+        File.WriteAllBytes(w.InBotFolder("res/dosyasız.wav"), Samples.Wav());
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            File.Delete(w.InBotFolder("res/dosyasız.wav"));
+        }
+    }
+}

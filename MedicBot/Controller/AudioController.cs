@@ -86,6 +86,16 @@ public class AudioController : ControllerBase
         {
             return NotFound(e.Message);
         }
+        catch (UnauthorizedException e)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, e.InnerException?.Message ?? e.Message);
+        }
+        catch (Exception e)
+        {
+            // Like the other endpoints here. Unhandled, this was a 500 without an explanation or a log entry.
+            Log.Error(e, "Play through the API failed for {UserId} with input {Input}", userId, audioNameOrId);
+            return BadRequest(e.Message);
+        }
 
         return Ok(priceUsed);
     }

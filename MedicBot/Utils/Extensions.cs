@@ -2,7 +2,6 @@
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
 using DSharpPlus.Entities;
-using DSharpPlus.EventArgs;
 using MedicBot.Exceptions;
 using MedicBot.Model;
 using MedicBot.Repository;
@@ -23,14 +22,15 @@ public static class Extensions
     /// <returns>True, for strings that don't contain any invalid characters.</returns>
     public static bool IsValidFileName(this string stringToCheck)
     {
-        return !stringToCheck.Any(Constants.InvalidFileNameChars.Contains);
+        // "." and ".." are folders, not file names.
+        return stringToCheck is not ("." or "..") && !stringToCheck.Any(Constants.InvalidFileNameChars.Contains);
     }
 
     public static DiscordChannel? VoiceChannelWithMostNonBotUsers(
         this IReadOnlyDictionary<ulong, DiscordChannel> channels)
     {
         return channels.Values
-            .Where(c => c.Type == ChannelType.Voice)
+            .Where(c => c.Type == DiscordChannelType.Voice)
             .OrderByDescending(c => c.Users.Count(u => !u.IsBot))
             .FirstOrDefault();
     }
@@ -63,7 +63,7 @@ public static class Extensions
     public static DiscordGuild FindGuild(this DiscordClient client, ulong guildId)
     {
         var guildExists = client.Guilds.TryGetValue(guildId, out var guild);
-        if (guildExists && guild != null)
+        if (guildExists && guild is not null)
         {
             return guild;
         }
@@ -82,19 +82,9 @@ public static class Extensions
         return channel.Users.Count(member => !member.IsBot);
     }
 
-    public static bool IsJoinEvent(this VoiceStateUpdateEventArgs e)
-    {
-        return (e.Before == null || e.Before.Channel == null) && e.After != null && e.After.Channel != null;
-    }
-
-    public static bool IsDisconnectEvent(this VoiceStateUpdateEventArgs e)
-    {
-        return (e.After == null || e.After.Channel == null) && e.Before != null && e.Before.Channel != null;
-    }
-
     public static bool IsPrivateChatWithOwner(this CommandContext ctx)
     {
-        return ctx.Channel.IsPrivate && ctx.Message.Author.Id == Constants.OwnerId;
+        return ctx.Channel.IsPrivate && ctx.Message.Author?.Id == Constants.OwnerId;
     }
 
     public static AudioTrackDto ToDto(this AudioTrack audioTrack)

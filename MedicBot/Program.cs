@@ -2,12 +2,15 @@ using System.Net;
 using AspNet.Security.OAuth.Discord;
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
+using DSharpPlus.CommandsNext.Exceptions;
+using DSharpPlus.Extensions;
 using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Enums;
 using DSharpPlus.Interactivity.Extensions;
 using Lavalink4NET.Extensions;
 using MedicBot.Commands;
 using MedicBot.EventHandler;
+using MedicBot.Hosting;
 using MedicBot.Hub;
 using MedicBot.Manager;
 using MedicBot.Options;
@@ -18,16 +21,15 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.Logging.Console;
 using MongoDB.Driver;
 using Serilog;
+using Serilog.Extensions.Logging;
 
 namespace MedicBot;
 
 internal static class Program
 {
-    private static readonly CancellationTokenSource CancellationTokenSource = new();
-    private static DiscordClient? _client;
-
     private static void Main()
     {
         ConfigureAsync().GetAwaiter().GetResult();
@@ -222,23 +224,73 @@ internal static class Program
         builder.Services.AddSingleton<IImportExportManager, ImportExportManager>();
         builder.Services.AddSingleton<IMiscManager, MiscManager>();
 
-        #region Discord Client Config
+        #region Logger Config
 
-        var logFactory = new LoggerFactory().AddSerilog();
+        // Configured before the host is built, so DSharpPlus (resolved from DI) can log through it from the start.
+        var loggerConfiguration = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Console(
+                outputTemplate: Constants.SerilogOutputTemplate);
 
-        var discord = new DiscordClient(new DiscordConfiguration
+        var mongoDbConnectionStringWithDatabaseName = mongoDbSettings.GetConnectionStringWithDatabaseName();
+        if (mongoDbConnectionStringWithDatabaseName != null)
         {
-            Token = discordOptions.Token,
-            LoggerFactory = logFactory,
-            Intents = DiscordIntents.All
-        });
-        _client = discord;
+            loggerConfiguration.WriteTo.MongoDBBson(mongoDbConnectionStringWithDatabaseName,
+                cappedMaxDocuments: 10000,
+                rollingInterval: Serilog.Sinks.MongoDB.RollingInterval.Month);
+        }
+
+        if (builder.Environment.IsDevelopment())
+        {
+            loggerConfiguration.MinimumLevel.Debug();
+        }
+
+        Log.Logger = loggerConfiguration.CreateLogger();
+
+        // Same split as before the v5 migration: DSharpPlus logs go to Serilog (console template + MongoDB), everything
+        // else (ASP.NET Core, Lavalink4NET) stays on the default console provider.
+        builder.Logging.AddSerilog(dispose: false);
+        builder.Logging.AddFilter<SerilogLoggerProvider>(null, LogLevel.None);
+        builder.Logging.AddFilter<SerilogLoggerProvider>("DSharpPlus", LogLevel.Trace);
+        builder.Logging.AddFilter<ConsoleLoggerProvider>("DSharpPlus", LogLevel.None);
 
         #endregion
-        
+
+        #region Discord Client Config
+
+        // DSharpPlus v5 lives in the app's DI container. DiscordBotService connects and disconnects the client together
+        // with the host, so there is no static client and no manual cleanup any more.
+        builder.Services.AddDiscordClient(discordOptions.Token, DiscordIntents.All);
+        builder.Services.AddCommandsNextExtension(commands =>
+        {
+            commands.RegisterCommands<BaseCommands>();
+            commands.RegisterCommands<AudioCommands>();
+            commands.RegisterCommands<ImageCommands>();
+            commands.RegisterCommands<SettingsCommands>();
+            commands.RegisterCommands<ImportExportCommands>();
+            commands.RegisterCommands<MiscCommands>();
+            commands.RegisterConverter(new StringLowercaseConverter());
+            commands.CommandErrored += LogCommandErrorAsync;
+        }, new CommandsNextConfiguration
+        {
+            StringPrefixes = Constants.BotPrefixes,
+            CommandExecutor = new TaskCommandExecutor()
+        });
+        builder.Services.AddInteractivityExtension(new InteractivityConfiguration
+        {
+            PollBehaviour = PollBehaviour.KeepEmojis,
+            Timeout = TimeSpan.FromSeconds(15)
+        });
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
+
+        // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
+        builder.Services.AddHostedService<DiscordBotService>();
+
+        #endregion
+
         #region Lavalink Config
 
-        builder.Services.AddSingleton(discord);
+        // Lavalink4NET.DSharpPlus.Nightly: same AddLavalink() call; it also registers its own hosted service.
         builder.Services.AddLavalink();
         builder.Services.ConfigureLavalink(config =>
         {
@@ -282,30 +334,6 @@ internal static class Program
 
         #endregion
 
-        #region Logger Config
-
-        var loggerConfiguration = new LoggerConfiguration()
-            .MinimumLevel.Information()
-            .WriteTo.Console(
-                outputTemplate: Constants.SerilogOutputTemplate);
-
-        var mongoDbConnectionStringWithDatabaseName = mongoDbSettings.GetConnectionStringWithDatabaseName();
-        if (mongoDbConnectionStringWithDatabaseName != null)
-        {
-            loggerConfiguration.WriteTo.MongoDBBson(mongoDbConnectionStringWithDatabaseName,
-                cappedMaxDocuments: 10000,
-                rollingInterval: Serilog.Sinks.MongoDB.RollingInterval.Month);
-        }
-
-        if (app.Environment.IsDevelopment())
-        {
-            loggerConfiguration.MinimumLevel.Debug();
-        }
-
-        Log.Logger = loggerConfiguration.CreateLogger();
-
-        #endregion
-
         #region Initializations
 
         // Ensure tracks folder exists
@@ -331,77 +359,34 @@ internal static class Program
             Directory.CreateDirectory(tempFilesPath);
         }
 
-        // Start Lavalink
-        using (var scope = app.Services.CreateScope())
-        {
-            var audioService = scope.ServiceProvider.GetRequiredService<Lavalink4NET.IAudioService>();
-            await audioService.StartAsync();
-        }
-
-        // Resolve voice state handler for event wiring
-        var voiceStateHandler = app.Services.GetRequiredService<IVoiceStateHandler>();
-
-        // Commands Init
-        var commands = discord.UseCommandsNext(new CommandsNextConfiguration
-        {
-            StringPrefixes = Constants.BotPrefixes,
-            Services = app.Services
-        });
-        commands.RegisterCommands<BaseCommands>();
-        commands.RegisterCommands<AudioCommands>();
-        commands.RegisterCommands<ImageCommands>();
-        commands.RegisterCommands<SettingsCommands>();
-        commands.RegisterCommands<ImportExportCommands>();
-        commands.RegisterCommands<MiscCommands>();
-        commands.RegisterConverter(new StringLowercaseConverter());
-
-        // Interactivity Init
-        discord.UseInteractivity(new InteractivityConfiguration
-        {
-            PollBehaviour = PollBehaviour.KeepEmojis,
-            Timeout = TimeSpan.FromSeconds(15)
-        });
-
         #endregion
 
-        // Register events
-        async void CleanupCallback()
-        {
-            await Cleanup();
-            Environment.Exit(0);
-        }
-
-        app.Lifetime.ApplicationStopping.Register(CleanupCallback);
-        discord.VoiceStateUpdated += voiceStateHandler.DiscordOnVoiceStateUpdated;
-        discord.GuildDownloadCompleted += (_, _) =>
-        {
-            voiceStateHandler.StartTracking();
-            return Task.CompletedTask;
-        };
-
-        // Startup
-        await app.StartAsync();
-        await discord.ConnectAsync();
+        // Starts the web app plus the hosted services (Discord client, Lavalink) and runs until shutdown, which
+        // disconnects the client through DiscordBotService.StopAsync.
+        var stopping = app.Lifetime.ApplicationStopping;
         try
         {
-            await Task.Delay(-1, CancellationTokenSource.Token);
+            await app.RunAsync();
         }
-        catch (TaskCanceledException)
+        catch (Exception e) when (stopping.IsCancellationRequested &&
+                                  e is OperationCanceledException or AggregateException)
         {
+            // Lavalink4NET throws this on shutdown when it never reached Lavalink. It is still a normal shutdown.
+            Log.Warning(e, "A service did not stop cleanly");
         }
     }
 
-    public static async Task Cleanup()
+    // CommandsNext swallows exceptions that a command doesn't catch; log them so failures are visible.
+    private static Task LogCommandErrorAsync(CommandsNextExtension sender, CommandErrorEventArgs e)
     {
-        if (_client == null)
+        if (e.Exception is CommandNotFoundException or ChecksFailedException)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        await _client.DisconnectAsync();
-        _client.Dispose();
-        _client = null;
-        CancellationTokenSource.Cancel();
+        Log.Warning(e.Exception, "Command {Command} failed for {User} with input {Input}",
+            e.Command?.QualifiedName, e.Context.User, e.Context.Message.Content);
+        return Task.CompletedTask;
     }
 
     private static bool HasConfiguredValue(IConfiguration configuration, string key)

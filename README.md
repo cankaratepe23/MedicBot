@@ -62,3 +62,7 @@ These can also be set in Docker (`--env` / `env_file`), systemd (`Environment=`)
 ### appsettings.Development.json
 
 `appsettings.Development.json` contains placeholder values set to `SET_VIA_USER_SECRETS`. You can replace these with actual values for local development, but **do not commit actual secrets to git**.
+
+## Testing
+
+`dotnet run --project tests/MedicBot.Harness` starts the bot against local fakes and a local database, and runs every scenario. See [tests/README.md](tests/README.md).

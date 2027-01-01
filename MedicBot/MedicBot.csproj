@@ -6,30 +6,35 @@
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <LangVersion>11</LangVersion>
+        <LangVersion>latest</LangVersion>
       <UserSecretsId>35618984-ff11-4dbf-9f32-e3f54104f542</UserSecretsId>
   </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="AspNet.Security.OAuth.Discord" Version="10.0.0" />
-        <PackageReference Include="DSharpPlus" Version="4.5.1" />
-        <PackageReference Include="DSharpPlus.CommandsNext" Version="4.5.1" />
-        <PackageReference Include="DSharpPlus.Interactivity" Version="4.5.1" />
-        <PackageReference Include="DSharpPlus.SlashCommands" Version="4.5.1" />
+        <!-- DSharpPlus v5 ships as nightlies; keep all DSharpPlus packages on the same nightly number. -->
+        <PackageReference Include="DSharpPlus" Version="5.0.0-nightly-02616" />
+        <PackageReference Include="DSharpPlus.CommandsNext" Version="5.0.0-nightly-02616" />
+        <PackageReference Include="DSharpPlus.Interactivity" Version="5.0.0-nightly-02616" />
         <PackageReference Include="Fastenshtein" Version="1.0.12" />
         <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
-        <PackageReference Include="Lavalink4NET.DSharpPlus" Version="4.2.1" />
-        <PackageReference Include="Magick.NET-Q8-x64" Version="14.11.1" />
+        <!-- The DSharpPlus v5 integration of Lavalink4NET (built against nightly 02557; JIT-checked against 02616). -->
+        <PackageReference Include="Lavalink4NET.DSharpPlus.Nightly" Version="4.2.2" />
+        <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.0" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.5" />
         <PackageReference Include="MimeTypeMapOfficial" Version="1.0.17" />
-        <PackageReference Include="MongoDB.Driver" Version="3.7.1" />
+        <PackageReference Include="MongoDB.Driver" Version="3.14.0" />
         <PackageReference Include="Serilog" Version="4.3.1" />
         <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
         <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
         <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
         <PackageReference Include="Serilog.Sinks.MongoDB" Version="7.2.0" />
-        <PackageReference Include="SharpCompress" Version="0.47.3" />
-        <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.6" />
+        <PackageReference Include="SharpCompress" Version="0.50.9" />
+        <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
+        <!-- Transitive pin: Swashbuckle 10.3.1 only requires Microsoft.OpenApi >= 2.7.5, which still has
+             GHSA-7pxr-59rr-hqj2 and GHSA-m2pf-rgqv-ggvv (both high, fixed in 2.12.2). Drop this once
+             Swashbuckle requires 2.12.2 or later itself. -->
+        <PackageReference Include="Microsoft.OpenApi" Version="2.12.2" />
     </ItemGroup>
 
 </Project>

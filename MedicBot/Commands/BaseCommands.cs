@@ -3,6 +3,7 @@ using DSharpPlus.CommandsNext.Attributes;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Linq;
+using MedicBot.Utils;
 using Serilog;
 
 namespace MedicBot.Commands;
@@ -12,10 +13,12 @@ namespace MedicBot.Commands;
 public class BaseCommands : BaseCommandModule
 {
     private readonly IMongoDatabase _database;
+    private readonly IHostApplicationLifetime _lifetime;
 
-    public BaseCommands(IMongoDatabase database)
+    public BaseCommands(IMongoDatabase database, IHostApplicationLifetime lifetime)
     {
         _database = database;
+        _lifetime = lifetime;
     }
 
     [Command("test")]
@@ -32,7 +35,8 @@ public class BaseCommands : BaseCommandModule
     [Command("shutdown")]
     public async Task ShutdownBotCommand(CommandContext ctx)
     {
-        await Program.Cleanup();
-        Environment.Exit(0);
+        // Graceful host shutdown: DiscordBotService.StopAsync disconnects the client, then the process exits with 0.
+        await ctx.Message.RespondThumbsUpAsync();
+        _lifetime.StopApplication();
     }
 }
