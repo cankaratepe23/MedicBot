@@ -8,7 +8,8 @@ namespace MedicBot.Harness;
 
 public sealed record FakeUser(ulong Id, string Name, bool IsBot = false);
 
-public sealed record FakeAttachment(string FileName, byte[] Content);
+/// <param name="ClaimedLength">If set, the download claims to have this many bytes.</param>
+public sealed record FakeAttachment(string FileName, byte[] Content, long? ClaimedLength = null);
 
 public sealed class FakeGuild(ulong id, string name)
 {
@@ -71,6 +72,9 @@ public sealed class FakeDiscord
 
     public int Identifies { get; private set; }
     public int Resumes { get; private set; }
+
+    /// <summary>Refuses the next attempt to continue a dropped session, as Discord does after a long gap.</summary>
+    public bool RefuseNextResume { get; set; }
     public bool IsConnected => _gateway?.State == WebSocketState.Open;
 
     private ulong NewId() => (ulong)Interlocked.Increment(ref _nextId);
@@ -207,6 +211,8 @@ public sealed class FakeDiscord
             case ("GET", ["guilds", var guildId, "members", var userId])
                 when Guilds.Find(g => g.Id.ToString() == guildId)?.Members.Find(m => m.Id.ToString() == userId) is { } member:
                 return Json(MemberJson(member, true));
+            case ("GET", ["guilds", _, "members", _]):
+                return Results.Json(new { message = "Unknown Member", code = 10007 }, statusCode: 404);
             case ("GET", ["channels", var channelId]):
             {
                 var guild = Guilds.Find(g => g.Channels.ContainsKey(ulong.Parse(channelId)));
@@ -241,6 +247,11 @@ public sealed class FakeDiscord
         if (request.Query["hm"] != "signed" || !_cdn.TryGetValue(path, out var file))
         {
             return Results.Text("This content is no longer available.", statusCode: 404);
+        }
+
+        if (file.ClaimedLength is { } length)
+        {
+            return Results.Stream(stream => stream.WriteAsync(file.Content).AsTask(), "application/octet-stream", null).WithLength(length);
         }
 
         return Results.Bytes(file.Content);
@@ -317,6 +328,13 @@ public sealed class FakeDiscord
                         await HandleBotVoiceStateAsync(data!, onBotVoiceReady);
                         break;
                     case 6:
+                        if (RefuseNextResume)
+                        {
+                            RefuseNextResume = false;
+                            await SendAsync(socket, new JsonObject { ["op"] = 9, ["d"] = false });
+                            break;
+                        }
+
                         Resumes++;
                         await DispatchAsync("RESUMED", new JsonObject());
                         break;

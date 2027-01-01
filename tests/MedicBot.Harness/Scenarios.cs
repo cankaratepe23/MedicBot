@@ -169,6 +169,14 @@ public static class Scenarios
         }),
 
         // Catalog
+        ("catalog: a file that is too large is refused", async w =>
+        {
+            await w.ExpectTextAsync(w.Alice, "*add dev ses", "too large", new FakeAttachment("clip.wav", Samples.Wav(), 300L * 1024 * 1024));
+            Check.That(await w.TrackAsync("dev ses") is null, "The track was added anyway.");
+            await w.ExpectTextAsync(w.Alice, "*add dev arsiv", "too large", new FakeAttachment("pack.7z", Samples.HugeSevenZip));
+            await w.ExpectThumbsUpAsync(w.Alice, "*add dev ses", new FakeAttachment("clip.wav", Samples.Wav()));
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete dev ses");
+        }),
         ("catalog: add, play, list and delete a track", async w =>
         {
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
@@ -286,6 +294,18 @@ public static class Scenarios
                 await DeleteImageAsync(w, name);
             }
         }),
+        ("images: a failed download leaves the files alone", async w =>
+        {
+            // The file exists, but no image uses it.
+            var path = w.InBotFolder("img/eski.png");
+            File.WriteAllText(path, "old");
+            var filesBefore = Directory.GetFiles(w.InBotFolder("img")).Order().ToArray();
+            await w.ExpectTextAsync(w.Alice, "*image add eski", "too large", new FakeAttachment("a.png", Samples.Png(10), 300L * 1024 * 1024));
+            Check.Equal("old", File.ReadAllText(path), "Content of the existing file");
+            Check.That(Directory.GetFiles(w.InBotFolder("img")).Order().SequenceEqual(filesBefore), "A partial file was left behind.");
+            await w.ExpectThumbsUpAsync(w.Alice, "*image add eski", new FakeAttachment("a.png", Samples.Png(10)));
+            await DeleteImageAsync(w, "eski");
+        }),
         ("images: send without a name picks a random one", async w =>
         {
             for (var i = 0; i < 4; i++)
@@ -320,6 +340,16 @@ public static class Scenarios
             await w.SettleAsync();
             var (alice, bob) = (await w.PointsAsync(w.Alice), await w.PointsAsync(w.Bob));
             Check.That(alice is 2 or 3 && bob is 2 or 3, $"After about 2 seconds together: Alice has {alice} and Bob has {bob}.");
+        }),
+        ("points: asking for the balance many times at once pays once", async w =>
+        {
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await Task.Delay(2200);
+            await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => w.GetJsonAsync("/User/@me/Balance", w.Alice)));
+            var alice = await w.PointsAsync(w.Alice);
+            Check.That(alice is 2 or 3, $"After about 2 seconds in voice, Alice has {alice} points.");
         }),
         ("points: moving to another channel together keeps counting once", async w =>
         {
@@ -451,6 +481,58 @@ public static class Scenarios
             using var missing = await w.CallApiAsync(HttpMethod.Get, $"/Audio/{ObjectId.GenerateNewId()}/ShareToken", w.Alice);
             Check.Equal(HttpStatusCode.NotFound, missing.StatusCode, "Sharing a track that does not exist");
         }),
+        ("api: other websites and links can't play sounds", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            var play = $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala";
+            foreach (var (what, path, site, mode, origin, expected) in new[]
+                     {
+                         ("The web UI", play, "same-site", "cors", "https://medicbot.comaristan.com", HttpStatusCode.OK),
+                         ("The web UI in development", play, "cross-site", "cors", "https://127.0.0.1:3000", HttpStatusCode.OK),
+                         ("Another website", play, "cross-site", "no-cors", "", HttpStatusCode.Forbidden),
+                         ("A form on another website", play, "cross-site", "cors", "https://example.com", HttpStatusCode.Forbidden),
+                         ("An old browser on another website", play, "", "", "https://example.com", HttpStatusCode.Forbidden),
+                         ("A clicked link", play, "none", "navigate", "", HttpStatusCode.Forbidden),
+                         ("A clicked link to *leave", $"/Audio/Leave/{w.Home.Id}", "none", "navigate", "", HttpStatusCode.Forbidden),
+                         ("A program", play, "", "", "", HttpStatusCode.OK)
+                     })
+            {
+                using var response = await w.CallApiAsync(HttpMethod.Get, path, w.Alice, r =>
+                {
+                    foreach (var (name, value) in new[] { ("Sec-Fetch-Site", site), ("Sec-Fetch-Mode", mode), ("Origin", origin) }.Where(h => h.Item2 != ""))
+                    {
+                        r.Headers.Add(name, value);
+                    }
+                });
+                Check.Equal(expected, response.StatusCode, what);
+            }
+        }),
+        ("api: a temporary token works, but can't get another one", async w =>
+        {
+            using var first = await w.CallApiAsync(HttpMethod.Get, "/Auth/TemporaryToken", w.Alice);
+            Check.Equal(HttpStatusCode.OK, first.StatusCode, "Getting a temporary token");
+            var token = await first.Content.ReadAsStringAsync();
+            using var balance = await w.CallApiAsync(HttpMethod.Get, $"/User/@me/Balance?token={token}", null);
+            Check.Equal(HttpStatusCode.OK, balance.StatusCode, "Using it");
+            using var second = await w.CallApiAsync(HttpMethod.Get, $"/Auth/TemporaryToken?token={token}", null);
+            Check.Equal(HttpStatusCode.Forbidden, second.StatusCode, "Getting another one with it");
+        }),
+        ("api: a member the bot has not seen yet can play", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            var offline = w.NewUser("offline");
+            w.Home.Members.Add(offline);
+            try
+            {
+                await w.SetPointsAsync(offline, 100_000);
+                using var response = await w.CallApiAsync(HttpMethod.Get, $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala", offline);
+                Check.Equal(HttpStatusCode.OK, response.StatusCode, "Play by a member who is missing in the cache");
+            }
+            finally
+            {
+                w.Home.Members.Remove(offline);
+            }
+        }),
         ("api: favorites and balance", async w =>
         {
             var id = (await w.TrackAsync("hoppala"))!["_id"].ToString()!;
@@ -485,6 +567,24 @@ public static class Scenarios
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
             await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
         }),
+        ("connection: people who left during a long gap stop earning points", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await w.SettleAsync();
+            var identifies = w.Discord.Identifies;
+            w.Discord.RefuseNextResume = true;
+            w.Discord.DropConnection();
+            w.Home.VoiceChannelOfUser.TryRemove(w.Alice.Id, out _);
+            w.Home.VoiceChannelOfUser.TryRemove(w.Bob.Id, out _);
+            await Wait.UntilAsync("the bot to start a new session", () => w.Discord.Identifies > identifies && w.Discord.IsConnected, 20);
+            await Task.Delay(1000);
+            await w.GetJsonAsync("/User/@me/Balance", w.Alice);
+            var before = await w.PointsAsync(w.Alice);
+            await Task.Delay(2200);
+            await w.GetJsonAsync("/User/@me/Balance", w.Alice);
+            Check.Equal(before, await w.PointsAsync(w.Alice), "Points of someone who left while the bot was not connected");
+        }),
         ("connection: starts although Discord fails at first, and stops cleanly without Lavalink", async w =>
         {
             await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
@@ -498,10 +598,15 @@ public static class Scenarios
             w.Lavalink.IsDown = false;
             await w.StartBotAsync();
         }),
-        ("connection: shutdown ends cleanly, and a restarted bot counts people already in voice", async w =>
+        ("connection: shutdown pays people in voice and ends cleanly, and a restarted bot counts them again", async w =>
         {
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await Task.Delay(1200);
             await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
             Check.Equal(0, await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(10)) ?? -1, "Exit code after *shutdown");
+            Check.That(await w.PointsAsync(w.Alice) is 1 or 2, $"After about 1 second in voice and a shutdown, Alice has {await w.PointsAsync(w.Alice)} points.");
             w.Home.VoiceChannelOfUser.TryRemove(FakeDiscord.Bot.Id, out _);
             w.Home.VoiceChannelOfUser[w.Alice.Id] = World.Voice;
             w.Home.VoiceChannelOfUser[w.Bob.Id] = World.Voice;

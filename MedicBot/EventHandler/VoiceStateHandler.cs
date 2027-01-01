@@ -76,6 +76,11 @@ public class VoiceStateHandler : IVoiceStateHandler
 
     private void TrackAllInChannel(DiscordChannel channel)
     {
+        if (!_isTracking)
+        {
+            return;
+        }
+
         foreach (var member in channel.GetNonBotUsers())
         {
             var usersDict = _voiceStateTrackers.GetOrAdd(channel.Id, _ => new ConcurrentDictionary<ulong, UserVoiceStateInfo>());
@@ -135,12 +140,27 @@ public class VoiceStateHandler : IVoiceStateHandler
         }
 
         Log.Debug("Found tracked user info {UserVoiceStateInfo}", voiceStateInfo);
-        voiceStateInfo.FinishTime = DateTime.UtcNow;
-        var pointsToAdd = voiceStateInfo.GetTimeSpentInVoice();
-        _userPointsRepository.AddPoints(user.Id, (int)Math.Floor(pointsToAdd.TotalSeconds));
-        Log.Information("Added {Points} points to {User}", pointsToAdd, voiceStateInfo.User);
+        var secondsToAdd = (int)Math.Floor((DateTime.UtcNow - voiceStateInfo.StartTime).TotalSeconds);
+        // Keeps the part of a second that is not paid yet. Only the caller that replaces the entry pays, so asking for the
+        // balance twice at the same time does not pay twice.
+        var next = new UserVoiceStateInfo(user) { StartTime = voiceStateInfo.StartTime.AddSeconds(secondsToAdd) };
+        if (secondsToAdd <= 0 || !usersDict.TryUpdate(user.Id, next, voiceStateInfo))
+        {
+            return;
+        }
 
-        usersDict[user.Id] = new UserVoiceStateInfo(user) { StartTime = DateTime.UtcNow };
+        try
+        {
+            _userPointsRepository.AddPoints(user.Id, secondsToAdd);
+        }
+        catch
+        {
+            // Not saved, so it is paid next time.
+            usersDict.TryUpdate(user.Id, voiceStateInfo, next);
+            throw;
+        }
+
+        Log.Information("Added {Points} points to {User}", secondsToAdd, voiceStateInfo.User);
     }
 
     private void TrackerRemoveUser(DiscordUser eventUser, ulong channelId)
@@ -167,13 +187,25 @@ public class VoiceStateHandler : IVoiceStateHandler
             return;
         }
 
-        foreach (var (_, voiceStateInfo) in usersDict)
+        foreach (var userId in usersDict.Keys)
         {
-            voiceStateInfo.FinishTime = DateTime.UtcNow;
-            _userPointsRepository.AddPoints(voiceStateInfo.User.Id, (int)Math.Floor(voiceStateInfo.GetTimeSpentInVoice().TotalSeconds));
-        }
+            if (!usersDict.TryRemove(userId, out var voiceStateInfo))
+            {
+                continue;
+            }
 
-        usersDict.Clear();
+            voiceStateInfo.FinishTime = DateTime.UtcNow;
+            var points = (int)Math.Floor(voiceStateInfo.GetTimeSpentInVoice().TotalSeconds);
+            try
+            {
+                _userPointsRepository.AddPoints(voiceStateInfo.User.Id, points);
+            }
+            catch (Exception e) when (e is not TimeoutException)
+            {
+                // The others still get theirs. A timeout means that the database is gone, so trying them takes forever.
+                Log.Error(e, "Could not save {Points} points of {User}", points, voiceStateInfo.User);
+            }
+        }
     }
 
     private void TrackerUserChangeChannel(DiscordUser user, DiscordChannel beforeChannel, DiscordChannel afterChannel)
@@ -186,6 +218,7 @@ public class VoiceStateHandler : IVoiceStateHandler
     {
         UpdateThreshold();
         Log.Information("Initialize tracking");
+        RemoveThoseWhoLeft();
         var allPopulatedVoiceChannels = _client.Guilds.Values.SelectMany(guild =>
             guild.Channels.Values.Where(channel =>
                 channel.Type == DiscordChannelType.Voice &&
@@ -198,6 +231,47 @@ public class VoiceStateHandler : IVoiceStateHandler
         }
 
         Log.Information("Started tracking {Count} populated channel(s)", channelCounter);
+    }
+
+    /// <summary>
+    ///     Discord does not say who left while the bot was not connected. Without this, they would go on earning points.
+    /// </summary>
+    private void RemoveThoseWhoLeft()
+    {
+        foreach (var (channelId, usersDict) in _voiceStateTrackers)
+        {
+            var channel = _client.Guilds.Values.Select(guild => guild.Channels.GetValueOrDefault(channelId)).FirstOrDefault(c => c is not null);
+            if (channel is null)
+            {
+                continue; // Its server is not available yet. This runs again when it is.
+            }
+
+            var present = channel.GetNonBotUsers().Select(member => member.Id).ToHashSet();
+            foreach (var (userId, info) in usersDict)
+            {
+                if (!present.Contains(userId))
+                {
+                    TrackerRemoveUser(info.User, channelId);
+                }
+            }
+
+            if (present.Count < _minNumberOfUsersNeededToEarnPoints)
+            {
+                TrackerRemoveChannel(channelId);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Pays everyone who is in voice. Without this, they lost their points whenever the bot stopped.
+    /// </summary>
+    public void StopTracking()
+    {
+        _isTracking = false;
+        foreach (var channelId in _voiceStateTrackers.Keys)
+        {
+            TrackerRemoveChannel(channelId);
+        }
     }
 
     public void ReloadTracking()

@@ -25,25 +25,20 @@ public class UserPointsRepository : IUserPointsRepository
     public int GetPoints(ulong userId)
     {
         var userPoints = Get(userId) ??
-                         AddPoints(userId, _settingsRepository.GetValue<int>(Constants.DefaultScore) * 100);
+                         UpdateOrCreate(userId, Builders<UserPoints>.Update.SetOnInsert(p => p.Score,
+                             _settingsRepository.GetValue<int>(Constants.DefaultScore) * 100));
         return userPoints.Score;
     }
 
     public UserPoints AddPoints(ulong userId, int score)
     {
-        var currentPoints = Get(userId);
+        return UpdateOrCreate(userId, Builders<UserPoints>.Update.Inc(p => p.Score, score));
+    }
 
-        if (currentPoints == null)
-        {
-            currentPoints = new UserPoints(userId, score);
-        }
-        else
-        {
-            currentPoints.Score += score;
-        }
-
-        _collection.ReplaceOne(p => p.Id == currentPoints.Id, currentPoints,
-            new ReplaceOptions {IsUpsert = true});
-        return currentPoints;
+    // One step in the database. Reading, changing and writing back lost points when two changes came at the same time.
+    private UserPoints UpdateOrCreate(ulong userId, UpdateDefinition<UserPoints> update)
+    {
+        return _collection.FindOneAndUpdate<UserPoints>(p => p.Id == userId, update,
+            new FindOneAndUpdateOptions<UserPoints> {IsUpsert = true, ReturnDocument = ReturnDocument.After});
     }
 }

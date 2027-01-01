@@ -15,6 +15,11 @@ public class TokenManager : ITokenManager
     /// </summary>
     public const string SharedAudioClaim = "audio";
 
+    /// <summary>
+    ///     Only in tokens that must not be used to get another token, which would make them last forever.
+    /// </summary>
+    public const string NoNewTokensClaim = "no_new_tokens";
+
     private readonly string _jwtSecret;
     private readonly TimeSpan _shareLinkLifetime;
 
@@ -29,23 +34,26 @@ public class TokenManager : ITokenManager
         _shareLinkLifetime = authOptions.Value.ShareLinkLifetime;
     }
 
-    public string GenerateTemporaryToken(string userId, TimeSpan? duration = null)
+    public string GenerateTemporaryToken(string userId, TimeSpan? duration = null, bool canCreateTokens = true)
     {
-        return CreateToken(new Claim(ClaimTypes.NameIdentifier, userId), duration ?? AccessTokenLifetime);
+        var user = new Claim(ClaimTypes.NameIdentifier, userId);
+        return canCreateTokens
+            ? CreateToken(duration ?? AccessTokenLifetime, user)
+            : CreateToken(duration ?? AccessTokenLifetime, user, new Claim(NoNewTokensClaim, "true"));
     }
 
     public string GenerateShareToken(string audioId)
     {
-        return CreateToken(new Claim(SharedAudioClaim, audioId), _shareLinkLifetime);
+        return CreateToken(_shareLinkLifetime, new Claim(SharedAudioClaim, audioId));
     }
 
-    private string CreateToken(Claim claim, TimeSpan duration)
+    private string CreateToken(TimeSpan duration, params Claim[] claims)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = Convert.FromBase64String(_jwtSecret);
         var token = tokenHandler.CreateToken(new SecurityTokenDescriptor
         {
-            Subject = new ClaimsIdentity(new[] { claim }),
+            Subject = new ClaimsIdentity(claims),
             Expires = DateTime.UtcNow.Add(duration),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
         });

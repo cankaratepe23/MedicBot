@@ -17,6 +17,49 @@ public static class Extensions
     }
 
     /// <summary>
+    ///     Downloads a file, and stops when it gets larger than <see cref="Constants.MaxDownloadBytes" />, or takes
+    ///     longer than two minutes, so that a wrong or hostile link can't fill the disk or hang forever.
+    /// </summary>
+    public static async Task DownloadAsync(this HttpClient client, string url, Stream target)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try
+        {
+            await DownloadAsync(client, url, target, timeout.Token);
+        }
+        catch (OperationCanceledException e)
+        {
+            throw new TimeoutException("The download took too long.", e);
+        }
+    }
+
+    private static async Task DownloadAsync(HttpClient client, string url, Stream target, CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var buffer = new byte[81920];
+        var total = response.Content.Headers.ContentLength ?? 0;
+        for (long received = 0; total <= Constants.MaxDownloadBytes;)
+        {
+            var count = await source.ReadAsync(buffer, cancellationToken);
+            if (count == 0)
+            {
+                return;
+            }
+
+            received += count;
+            total = Math.Max(total, received);
+            if (total <= Constants.MaxDownloadBytes)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+            }
+        }
+
+        throw new ArgumentException($"The file is too large. The limit is {Constants.MaxDownloadBytes / 1024 / 1024} MB.");
+    }
+
+    /// <summary>
     ///     Checks whether the given string contains any of the invalid characters listed in the Constants store.
     /// </summary>
     /// <returns>True, for strings that don't contain any invalid characters.</returns>

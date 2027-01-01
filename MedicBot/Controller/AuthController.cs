@@ -198,7 +198,12 @@ public class AuthController : ControllerBase
         var userClaim = HttpContext.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier) ?? throw new InvalidCredentialException();
         var userId = userClaim.Value;
 
-        var token = _tokenManager.GenerateTemporaryToken(userId);
+        if (HttpContext.User.HasClaim(c => c.Type == TokenManager.NoNewTokensClaim))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, "A temporary token can't be used to get another one.");
+        }
+
+        var token = _tokenManager.GenerateTemporaryToken(userId, canCreateTokens: false);
         Response.Headers.CacheControl = "no-store";
         return Ok(token);
     }

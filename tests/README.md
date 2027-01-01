@@ -56,3 +56,7 @@ Add an entry to `Scenarios.cs`. Points, prices, mutes and voice channels are res
 - Differences between the real services and the fakes, for example rate limits and permissions.
 - The production search index. The harness creates its own, based on what the bot's queries need.
 - The web UI: logging in through Discord, cookies, CORS, share links and live updates.
+
+## Live test
+
+`tests/live` checks the deployed bot on real Discord and in the web UI, including how the sound arrives. See its [README](live/README.md).

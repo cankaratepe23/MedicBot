@@ -1,6 +1,7 @@
 using System.Security.Authentication;
 using System.Security.Claims;
 using MedicBot.Manager;
+using MedicBot.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,6 +30,7 @@ public class UserController : ControllerBase
     }
 
     [HttpPost("@me/Favorites/{trackId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public IActionResult AddFavorite(string trackId)
     {
@@ -44,6 +46,7 @@ public class UserController : ControllerBase
     }
 
     [HttpDelete("@me/Favorites/{trackId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public IActionResult DeleteFavorite(string trackId)
     {
