@@ -105,8 +105,15 @@ public class AudioManager : IAudioManager
             Log.Information("Extracting 7z...");
             Directory.CreateDirectory(workPath);
             using (var archive = SevenZipArchive.OpenArchive(archivePath))
-            using (var reader = archive.ExtractAllEntries())
             {
+                // A tiny archive can contain far more than the disk can hold.
+                if (archive.Entries.Sum(entry => entry.Size) > Constants.MaxExtractedBytes)
+                {
+                    throw new ArgumentException(
+                        $"The files in the archive are too large. The limit is {Constants.MaxExtractedBytes / 1024 / 1024} MB.");
+                }
+
+                using var reader = archive.ExtractAllEntries();
                 reader.WriteAllToDirectory(workPath);
             }
 

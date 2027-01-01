@@ -173,6 +173,7 @@ public static class Scenarios
         {
             await w.ExpectTextAsync(w.Alice, "*add dev ses", "too large", new FakeAttachment("clip.wav", Samples.Wav(), 300L * 1024 * 1024));
             Check.That(await w.TrackAsync("dev ses") is null, "The track was added anyway.");
+            await w.ExpectTextAsync(w.Alice, "*add dev arsiv", "too large", new FakeAttachment("pack.7z", Samples.HugeSevenZip));
             await w.ExpectThumbsUpAsync(w.Alice, "*add dev ses", new FakeAttachment("clip.wav", Samples.Wav()));
             await w.ExpectThumbsUpAsync(w.Alice, "*delete dev ses");
         }),
@@ -487,6 +488,7 @@ public static class Scenarios
             foreach (var (what, path, site, mode, origin, expected) in new[]
                      {
                          ("The web UI", play, "same-site", "cors", "https://medicbot.comaristan.com", HttpStatusCode.OK),
+                         ("The web UI in development", play, "cross-site", "cors", "https://127.0.0.1:3000", HttpStatusCode.OK),
                          ("Another website", play, "cross-site", "no-cors", "", HttpStatusCode.Forbidden),
                          ("A form on another website", play, "cross-site", "cors", "https://example.com", HttpStatusCode.Forbidden),
                          ("An old browser on another website", play, "", "", "https://example.com", HttpStatusCode.Forbidden),

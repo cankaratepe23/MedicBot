@@ -124,8 +124,20 @@ public sealed class BotProcess : IAsyncDisposable
 
     private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        // Not the port the system offers: it can offer the same one to a parallel run before the bot has started.
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 40_000);
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                return port;
+            }
+            catch (SocketException)
+            {
+                // In use, try another one.
+            }
+        }
     }
 }

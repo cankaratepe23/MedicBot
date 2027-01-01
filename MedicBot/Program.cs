@@ -58,7 +58,7 @@ internal static class Program
                 
                 if (builder.Environment.IsDevelopment())
                 {
-                    policyBuilder.WithOrigins("https://127.0.0.1:3000");
+                    policyBuilder.WithOrigins(Constants.WebUiDevelopmentOrigin);
                 }
             });
         });
@@ -66,7 +66,7 @@ internal static class Program
         webSocketOptions.AllowedOrigins.Add(Constants.WebUiOrigin);
         if (builder.Environment.IsDevelopment())
         {
-            webSocketOptions.AllowedOrigins.Add("https://127.0.0.1:3000");
+            webSocketOptions.AllowedOrigins.Add(Constants.WebUiDevelopmentOrigin);
         }
 
         builder.Configuration.AddEnvironmentVariables("MedicBot_");

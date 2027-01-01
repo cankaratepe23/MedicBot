@@ -19,10 +19,12 @@ public sealed class RefuseOtherSitesAttribute : Attribute, IResourceFilter
         var headers = context.HttpContext.Request.Headers;
         var origin = headers.Origin.ToString();
         var site = headers["Sec-Fetch-Site"].ToString();
+        var isWebUi = origin == Constants.WebUiOrigin || (origin == Constants.WebUiDevelopmentOrigin &&
+            context.HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment());
         var fromOtherSite = site switch
         {
-            "cross-site" => origin != Constants.WebUiOrigin,
-            "" => origin != "" && origin != Constants.WebUiOrigin,
+            "cross-site" => !isWebUi,
+            "" => origin != "" && !isWebUi,
             _ => false
         };
 
