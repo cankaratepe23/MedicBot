@@ -1,6 +1,7 @@
 ﻿using DSharpPlus.CommandsNext;
 using DSharpPlus.CommandsNext.Attributes;
 using DSharpPlus.Entities;
+using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Extensions;
 using MedicBot.Manager;
 using MedicBot.Utils;
@@ -65,7 +66,7 @@ public class ImageCommands : BaseCommandModule
             }
 
             await ctx.Channel.SendPaginatedMessageAsync(ctx.User,
-                ctx.Client.GetInteractivity().GeneratePagesInEmbed(string.Join("\n", matchingImages)));
+                InteractivityExtension.GeneratePagesInEmbed(string.Join("\n", matchingImages)));
         }
         catch (Exception e)
         {

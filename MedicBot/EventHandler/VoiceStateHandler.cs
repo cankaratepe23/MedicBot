@@ -32,27 +32,31 @@ public class VoiceStateHandler : IVoiceStateHandler
             _settingsRepository.GetValue<int>(Constants.MinNumberOfUsersNeededToEarnPoints);
     }
 
-    public Task DiscordOnVoiceStateUpdated(DiscordClient sender, VoiceStateUpdateEventArgs e)
+    public async Task DiscordOnVoiceStateUpdated(DiscordClient sender, VoiceStateUpdatedEventArgs e)
     {
-        if (!e.User.IsBot)
+        // v5 voice states carry channel IDs; the channel objects come from the cache through GetChannelAsync.
+        var user = await e.GetUserAsync();
+        if (user is null || user.IsBot)
         {
-            UpdateThreshold();
-            var channel = e.Channel ?? e.Before.Channel;
-            if (e.IsJoinEvent())
-            {
-                TrackerUserJoin(e.User, channel.CountNonBotUsers(), channel);
-            }
-            else if (e.IsDisconnectEvent())
-            {
-                TrackerUserDisconnect(e.User, channel.CountNonBotUsers(), channel);
-            }
-            else if (e.Before.Channel != e.After.Channel)
-            {
-                TrackerUserChangeChannel(e);
-            }
+            return;
         }
 
-        return Task.CompletedTask;
+        UpdateThreshold();
+        var beforeChannel = e.Before is null ? null : await e.Before.GetChannelAsync();
+        var afterChannel = await e.After.GetChannelAsync();
+
+        if (beforeChannel is null && afterChannel is not null)
+        {
+            TrackerUserJoin(user, afterChannel.CountNonBotUsers(), afterChannel);
+        }
+        else if (beforeChannel is not null && afterChannel is null)
+        {
+            TrackerUserDisconnect(user, beforeChannel.CountNonBotUsers(), beforeChannel);
+        }
+        else if (beforeChannel is not null && afterChannel is not null && beforeChannel.Id != afterChannel.Id)
+        {
+            TrackerUserChangeChannel(user, beforeChannel, afterChannel);
+        }
     }
 
     private void TrackerUserJoin(DiscordUser eventUser, int nonBotUsersCount, DiscordChannel channel)
@@ -172,10 +176,10 @@ public class VoiceStateHandler : IVoiceStateHandler
         usersDict.Clear();
     }
 
-    private void TrackerUserChangeChannel(VoiceStateUpdateEventArgs e)
+    private void TrackerUserChangeChannel(DiscordUser user, DiscordChannel beforeChannel, DiscordChannel afterChannel)
     {
-        TrackerUserDisconnect(e.User, e.Before.Channel.CountNonBotUsers(), e.Before.Channel);
-        TrackerUserJoin(e.User, e.After.Channel.CountNonBotUsers(), e.After.Channel);
+        TrackerUserDisconnect(user, beforeChannel.CountNonBotUsers(), beforeChannel);
+        TrackerUserJoin(user, afterChannel.CountNonBotUsers(), afterChannel);
     }
 
     public void StartTracking()
@@ -184,7 +188,7 @@ public class VoiceStateHandler : IVoiceStateHandler
         Log.Information("Initialize tracking");
         var allPopulatedVoiceChannels = _client.Guilds.Values.SelectMany(guild =>
             guild.Channels.Values.Where(channel =>
-                channel.Type == ChannelType.Voice &&
+                channel.Type == DiscordChannelType.Voice &&
                 channel.Users.Count(member => !member.IsBot) >= _minNumberOfUsersNeededToEarnPoints));
         var channelCounter = 0;
         foreach (var channel in allPopulatedVoiceChannels)

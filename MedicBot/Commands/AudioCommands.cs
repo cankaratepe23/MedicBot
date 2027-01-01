@@ -1,11 +1,13 @@
 ﻿using DSharpPlus.CommandsNext;
 using DSharpPlus.CommandsNext.Attributes;
 using DSharpPlus.Entities;
+using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Extensions;
 using MedicBot.Exceptions;
 using MedicBot.Manager;
 using MedicBot.Repository;
 using MedicBot.Utils;
+using Serilog;
 
 namespace MedicBot.Commands;
 
@@ -115,14 +117,9 @@ public class AudioCommands : BaseCommandModule
         await ctx.Message.RespondThumbsUpAsync();
     }
 
+    // One method instead of two overloads: an empty name plays a random track (AudioManager.FindAsync).
     [Command("play")]
-    public async Task PlayCommand(CommandContext ctx)
-    {
-        await PlayCommand(ctx, "");
-    }
-
-    [Command("play")]
-    public async Task PlayCommand(CommandContext ctx, [RemainingText] string audioName)
+    public async Task PlayCommand(CommandContext ctx, [RemainingText] string audioName = "")
     {
         try
         {
@@ -132,7 +129,7 @@ public class AudioCommands : BaseCommandModule
                 return;
             }
 
-            await _audioManager.PlayAsync(audioName, ctx.Guild, ctx.Member, ctx);
+            await _audioManager.PlayAsync(audioName ?? "", ctx.Guild, ctx.Member, ctx);
         }
         catch (AudioTrackNotFoundException e)
         {
@@ -145,6 +142,12 @@ public class AudioCommands : BaseCommandModule
         catch (UnauthorizedException e)
         {
             await ctx.RespondAsync($"You cannot play this audio right now. {e.InnerException?.Message}".Trim());
+        }
+        catch (Exception e)
+        {
+            // Anything else (e.g. a track whose file is missing on disk) used to fail silently.
+            Log.Error(e, "Play failed for {Member} with input {Input}", ctx.Member, audioName);
+            await ctx.RespondAsync($"Could not play that: {e.Message}");
         }
     }
 
@@ -162,7 +165,7 @@ public class AudioCommands : BaseCommandModule
             }
 
             await ctx.Channel.SendPaginatedMessageAsync(ctx.User,
-                ctx.Client.GetInteractivity().GeneratePagesInEmbed(string.Join("\n", matchingTracks)));
+                InteractivityExtension.GeneratePagesInEmbed(string.Join("\n", matchingTracks)));
         }
         catch (Exception e)
         {
@@ -178,7 +181,7 @@ public class AudioCommands : BaseCommandModule
         {
             var newTracks = _audioManager.GetNewTracksAsync(limit);
             await ctx.Channel.SendPaginatedMessageAsync(ctx.User,
-                ctx.Client.GetInteractivity().GeneratePagesInEmbed(string.Join("\n", newTracks)));
+                InteractivityExtension.GeneratePagesInEmbed(string.Join("\n", newTracks)));
         }
         catch (Exception e)
         {
@@ -193,7 +196,7 @@ public class AudioCommands : BaseCommandModule
         try
         {
             var recentTracks = _audioManager.GetRecentAudioTracks(ctx.User);
-            await ctx.Channel.SendPaginatedMessageAsync(ctx.User, ctx.Client.GetInteractivity().GeneratePagesInEmbed(string.Join("\n", recentTracks)));
+            await ctx.Channel.SendPaginatedMessageAsync(ctx.User, InteractivityExtension.GeneratePagesInEmbed(string.Join("\n", recentTracks)));
         }
         catch (Exception e)
         {
@@ -215,7 +218,7 @@ public class AudioCommands : BaseCommandModule
             }
 
             await ctx.Channel.SendPaginatedMessageAsync(ctx.User,
-                ctx.Client.GetInteractivity().GeneratePagesInEmbed(string.Join("\n", lastPlayedTracks)));
+                InteractivityExtension.GeneratePagesInEmbed(string.Join("\n", lastPlayedTracks)));
         }
         catch (Exception e)
         {
@@ -264,12 +267,12 @@ public class AudioCommands : BaseCommandModule
     [Command("mute")]
     public async Task MuteCommand(CommandContext ctx, DiscordMember memberToMute, int minutes = 15)
     {
-        if (memberToMute.VoiceState == null)
+        var targetVoiceChannel = memberToMute.VoiceState is null ? null : await memberToMute.VoiceState.GetChannelAsync();
+        if (targetVoiceChannel is null)
         {
             await ctx.RespondAsync("User must be in a voice channel to be muted.");
             return;
         }
-        var targetVoiceChannel = memberToMute.VoiceState.Channel;
         if (!targetVoiceChannel.Users.Contains(ctx.Member))
         {
             await ctx.RespondAsync("You need to be in the same voice channel with the user you're trying to mute.");

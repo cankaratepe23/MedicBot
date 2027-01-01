@@ -1,4 +1,5 @@
-﻿using DSharpPlus;
+﻿using System.Diagnostics;
+using DSharpPlus;
 using DSharpPlus.CommandsNext;
 using DSharpPlus.Entities;
 using Lavalink4NET;
@@ -192,7 +193,7 @@ public class AudioManager : IAudioManager
             return _audioRepository.All(tag).Where(t => canGetNonGlobals || t.IsGlobal );
         }
 
-        if (searchQuery == "!!" && guild != null)
+        if (searchQuery == "!!" && guild is not null)
         {
             var previousTrack = GetLastPlayedTracks(guild)?.FirstOrDefault();
             return previousTrack == null ? new List<AudioTrack>() : new List<AudioTrack> { previousTrack };
@@ -279,7 +280,7 @@ public class AudioManager : IAudioManager
             Log.Information("Play was called when bot was not in a voice channel");
             Log.Information("Trying to join a voice channel");
             var channelToJoin = guild.Channels.VoiceChannelWithMostNonBotUsers();
-            if (channelToJoin == null)
+            if (channelToJoin is null)
             {
                 Log.Warning("JoinGuildIdAsync() couldn't find the most crowded channel in {Guild}", guild);
                 throw new ChannelNotFoundException($"Couldn't find the most crowded channel in {guild}");
@@ -293,9 +294,36 @@ public class AudioManager : IAudioManager
                                     "and it couldn't join the most crowded channel either," +
                                     "but it threw no exceptions when it was supposed to.");
             }
+
+            await WaitForVoiceConnectionAsync(connection);
         }
 
         return connection;
+    }
+
+    /// <summary>
+    ///     The first sound after a fresh join used to be silent: Lavalink accepts the track before its voice connection
+    ///     (including the DAVE handshake) is up. Wait until Lavalink reports the player as connected, or for at most
+    ///     the <c>join_play_wait_ms</c> setting (default 2000 ms; 0 or less turns the wait off).
+    /// </summary>
+    private async Task WaitForVoiceConnectionAsync(LavalinkPlayer player)
+    {
+        var configuredWait = _settingsRepository.Get(Constants.JoinPlayWaitMs, true)?.Value;
+        var maxWaitMs = configuredWait is null ? 2000 : Convert.ToInt32(configuredWait);
+        if (maxWaitMs <= 0)
+        {
+            return;
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        while (!player.ConnectionState.IsConnected && stopwatch.ElapsedMilliseconds < maxWaitMs)
+        {
+            await Task.Delay(100);
+        }
+
+        // Logged either way, to tune join_play_wait_ms: Lavalink only refreshes IsConnected with its player updates.
+        Log.Information("After joining, Lavalink reported the voice connection as {State} after {Ms} ms (max wait {MaxWaitMs} ms)",
+            player.ConnectionState.IsConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
     }
 
     private bool CanGetNonGlobals(ulong? userId, DiscordGuild? guild = null)
@@ -321,7 +349,7 @@ public class AudioManager : IAudioManager
             canUserGetNonGlobals = whitelistedMembers.Any(g => g.ContainsKey(userId.Value));
         }
         
-        if (guild != null)
+        if (guild is not null)
         {
             canGuildGetNonGlobals = Constants.WhitelistedGuilds.Contains(guild.Id);
         }
@@ -333,12 +361,12 @@ public class AudioManager : IAudioManager
 
     public async Task<LavalinkPlayer> JoinAsync(DiscordChannel channel)
     {
-        if (channel.Type != ChannelType.Voice)
+        if (channel.Type != DiscordChannelType.Voice)
         {
             var alternateChannel = channel.Guild.Channels.Values.FirstOrDefault(c =>
                 string.Equals(c.Name, channel.Name, StringComparison.CurrentCultureIgnoreCase) &&
-                c.Type == ChannelType.Voice);
-            if (alternateChannel == null)
+                c.Type == DiscordChannelType.Voice);
+            if (alternateChannel is null)
             {
                 Log.Warning("Not a voice channel: {Channel}", channel);
                 throw new InvalidOperationException($"Not a voice channel: {channel}");
@@ -361,7 +389,7 @@ public class AudioManager : IAudioManager
     public async Task JoinChannelIdAsync(ulong channelId)
     {
         var guild = _client.Guilds.Values.FirstOrDefault(g => g.Channels.ContainsKey(channelId));
-        if (guild == null)
+        if (guild is null)
         {
             Log.Warning("Guild containing a channel with ID: {Id} not found", channelId);
             throw new GuildNotFoundException($"Guild containing a channel with ID: {channelId} not found.");
@@ -379,7 +407,7 @@ public class AudioManager : IAudioManager
     public async Task JoinGuildAsync(DiscordGuild guild)
     {
         var mostCrowdedVoiceChannel = guild.Channels.VoiceChannelWithMostNonBotUsers();
-        if (mostCrowdedVoiceChannel == null)
+        if (mostCrowdedVoiceChannel is null)
         {
             Log.Warning("JoinGuildIdAsync() couldn't find the most crowded channel in {Guild}", guild);
             throw new ChannelNotFoundException($"Couldn't find the most crowded channel in {guild}");

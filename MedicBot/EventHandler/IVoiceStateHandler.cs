@@ -6,7 +6,7 @@ namespace MedicBot.EventHandler;
 
 public interface IVoiceStateHandler
 {
-    Task DiscordOnVoiceStateUpdated(DiscordClient sender, VoiceStateUpdateEventArgs e);
+    Task DiscordOnVoiceStateUpdated(DiscordClient sender, VoiceStateUpdatedEventArgs e);
     void StartTracking();
     void ReloadTracking();
     void TrackerUserAddPoints(DiscordUser user);
