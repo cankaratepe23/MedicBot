@@ -5,6 +5,7 @@ using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Extensions;
 using MedicBot.Exceptions;
 using MedicBot.Manager;
+using MedicBot.Model;
 using MedicBot.Repository;
 using MedicBot.Utils;
 using Serilog;
@@ -122,7 +123,9 @@ public class AudioCommands : BaseCommandModule
 
     // One method instead of two overloads: an empty name plays a random track (AudioManager.FindAsync).
     [Command("play")]
-    public async Task PlayCommand(CommandContext ctx, [RemainingText] string audioName = "")
+    public Task PlayCommand(CommandContext ctx, [RemainingText] string audioName = "") => PlayAsync(_audioManager, ctx, audioName);
+
+    internal static async Task PlayAsync(IAudioManager audioManager, CommandContext ctx, string? audioName, SoundEffect? effect = null)
     {
         try
         {
@@ -132,15 +135,15 @@ public class AudioCommands : BaseCommandModule
                 return;
             }
 
-            await _audioManager.PlayAsync(audioName ?? "", ctx.Guild, ctx.Member, ctx);
+            await audioManager.PlayAsync(audioName ?? "", ctx.Guild, ctx.Member, ctx, effect: effect);
         }
         catch (AudioTrackNotFoundException e)
         {
-            await ctx.RespondAsync(e.Message);
+            await ctx.RespondQuietlyAsync(e.Message);
         }
         catch (LavalinkLoadFailedException e)
         {
-            await ctx.RespondAsync($"Lavalink failed to load the track with error: {e.Message}");
+            await ctx.RespondQuietlyAsync($"Lavalink failed to load the track with error: {e.Message}");
         }
         catch (UnauthorizedException e)
         {
@@ -150,7 +153,7 @@ public class AudioCommands : BaseCommandModule
         {
             // Anything else (e.g. a track whose file is missing on disk) used to fail silently.
             Log.Error(e, "Play failed for {Member} with input {Input}", ctx.Member, audioName);
-            await ctx.RespondAsync($"Could not play that: {e.Message}");
+            await ctx.RespondQuietlyAsync($"Could not play that: {e.Message}");
         }
     }
 

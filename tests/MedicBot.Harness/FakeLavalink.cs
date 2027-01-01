@@ -7,7 +7,8 @@ namespace MedicBot.Harness;
 
 /// <summary>A track that the bot started.</summary>
 /// <param name="SinceConnected">Time since the voice connection was up, or null if it was not.</param>
-public sealed record StartedTrack(string GuildId, string File, TimeSpan? SinceConnected);
+/// <param name="Filters">The filters that were on when it started, as JSON.</param>
+public sealed record StartedTrack(string GuildId, string File, TimeSpan? SinceConnected, string Filters);
 
 /// <summary>The parts of Lavalink v4 that the bot uses. Tracks are "played" by recording them.</summary>
 public sealed class FakeLavalink
@@ -18,6 +19,8 @@ public sealed class FakeLavalink
         public JsonNode? Voice { get; set; }
         public volatile bool Connected;
         public DateTime ConnectedAt;
+        public JsonNode Filters { get; set; } = new JsonObject();
+        public int Plays;
     }
 
     private const string SessionId = "harness-lavalink";
@@ -25,6 +28,12 @@ public sealed class FakeLavalink
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly List<StartedTrack> _started = [];
     private WebSocket? _socket;
+
+    /// <summary>How long a track is, by its name. Others take one second.</summary>
+    public ConcurrentDictionary<string, TimeSpan> Lengths { get; } = new();
+
+    /// <summary>Every change of a player that the bot asked for, in the order they came in.</summary>
+    public ConcurrentQueue<JsonNode> PlayerUpdates { get; } = new();
 
     /// <summary>How long the voice connection takes after a join. Real ones need the DAVE handshake.</summary>
     public TimeSpan VoiceConnectDelay { get; set; } = TimeSpan.FromMilliseconds(50);
@@ -81,7 +90,7 @@ public sealed class FakeLavalink
             case ("GET", ["loadtracks"]):
             {
                 var identifier = request.Query["identifier"].ToString();
-                return Json(File.Exists(identifier)
+                return Json(Exists(identifier)
                     ? new JsonObject { ["loadType"] = "track", ["data"] = TrackJson(identifier) }
                     : new JsonObject { ["loadType"] = "empty", ["data"] = new JsonObject() });
             }
@@ -105,6 +114,7 @@ public sealed class FakeLavalink
     private async Task<IResult> UpdatePlayerAsync(string guildId, JsonNode update)
     {
         var player = _players.GetOrAdd(guildId, _ => new Player());
+        PlayerUpdates.Enqueue(update.DeepClone());
 
         if (update["voice"] is { } voice)
         {
@@ -115,6 +125,12 @@ public sealed class FakeLavalink
             }
         }
 
+        // As in Lavalink: before the track, and they stay until they are replaced.
+        if (update["filters"] is { } filters)
+        {
+            player.Filters = filters.DeepClone();
+        }
+
         // Lavalink4NET sends these at the top level (older style); Lavalink v4 also has them inside "track".
         var track = update["track"] ?? update;
         var encoded = (track["encoded"] ?? track["encodedTrack"])?.ToString();
@@ -122,15 +138,22 @@ public sealed class FakeLavalink
                          ?? (encoded is null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(encoded)));
         if (identifier is not null)
         {
-            if (!File.Exists(identifier))
+            if (!Exists(identifier))
             {
                 return Results.BadRequest(new { timestamp = 0, status = 400, error = "Bad Request", message = $"No such file: {identifier}", path = "/" });
             }
 
+            if (player.Track is { } replaced)
+            {
+                await SendTrackEndAsync(guildId, replaced, "replaced");
+            }
+
             player.Track = TrackJson(identifier);
+            _ = EndTrackAsync(guildId, player, Interlocked.Increment(ref player.Plays), LengthOf(identifier));
             lock (_started)
             {
-                _started.Add(new StartedTrack(guildId, identifier, player.Connected ? DateTime.UtcNow - player.ConnectedAt : null));
+                _started.Add(new StartedTrack(guildId, identifier, player.Connected ? DateTime.UtcNow - player.ConnectedAt : null,
+                    player.Filters.ToJsonString()));
             }
 
             await SendAsync(new JsonObject
@@ -139,6 +162,19 @@ public sealed class FakeLavalink
 
         return Json(PlayerJson(guildId, player));
     }
+
+    private async Task EndTrackAsync(string guildId, Player player, int play, TimeSpan length)
+    {
+        await Task.Delay(length);
+        if (player.Plays == play && player.Track is { } track && _players.GetValueOrDefault(guildId) == player)
+        {
+            player.Track = null;
+            await SendTrackEndAsync(guildId, track, "finished");
+        }
+    }
+
+    private Task SendTrackEndAsync(string guildId, JsonNode track, string reason) => SendAsync(new JsonObject
+        { ["op"] = "event", ["type"] = "TrackEndEvent", ["guildId"] = guildId, ["track"] = track.DeepClone(), ["reason"] = reason });
 
     private async Task ConnectVoiceAsync(string guildId, Player player)
     {
@@ -171,12 +207,16 @@ public sealed class FakeLavalink
         }
     }
 
-    private static JsonObject TrackJson(string file) => new()
+    private static bool Exists(string identifier) => File.Exists(identifier) || identifier.StartsWith("https://sound.test/");
+
+    private TimeSpan LengthOf(string file) => Lengths.GetValueOrDefault(Path.GetFileNameWithoutExtension(file), TimeSpan.FromSeconds(1));
+
+    private JsonObject TrackJson(string file) => new()
     {
         ["encoded"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(file)),
         ["info"] = new JsonObject
         {
-            ["identifier"] = file, ["isSeekable"] = true, ["author"] = "Unknown artist", ["length"] = 1000, ["isStream"] = false,
+            ["identifier"] = file, ["isSeekable"] = true, ["author"] = "Unknown artist", ["length"] = LengthOf(file) is var length && length == TimeSpan.MaxValue ? long.MaxValue : (long)length.TotalMilliseconds, ["isStream"] = false,
             ["position"] = 0, ["title"] = Path.GetFileName(file), ["uri"] = null, ["artworkUrl"] = null, ["isrc"] = null,
             ["sourceName"] = "local"
         },
@@ -192,7 +232,7 @@ public sealed class FakeLavalink
     private static JsonObject PlayerJson(string guildId, Player player) => new()
     {
         ["guildId"] = guildId, ["track"] = player.Track?.DeepClone(), ["volume"] = 100, ["paused"] = false,
-        ["state"] = StateJson(player), ["filters"] = new JsonObject(),
+        ["state"] = StateJson(player), ["filters"] = player.Filters.DeepClone(),
         ["voice"] = player.Voice?.DeepClone() ?? new JsonObject { ["token"] = "", ["endpoint"] = "", ["sessionId"] = "" }
     };
 

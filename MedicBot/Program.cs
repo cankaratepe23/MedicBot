@@ -226,6 +226,7 @@ internal static class Program
         builder.Services.AddSingleton<IAudioRepository, AudioRepository>();
         builder.Services.AddSingleton<IAudioPlaybackLogRepository, AudioPlaybackLogRepository>();
         builder.Services.AddSingleton<IImageRepository, ImageRepository>();
+        builder.Services.AddSingleton<IIntroRepository, IntroRepository>();
         builder.Services.AddSingleton<IListeningRepository, ListeningRepository>();
         builder.Services.AddSingleton<IRefreshTokenRepository, RefreshTokenRepository>();
         builder.Services.AddSingleton<IUserFavoritesRepository, UserFavoritesRepository>();
@@ -290,6 +291,8 @@ internal static class Program
             commands.RegisterCommands<ImportExportCommands>();
             commands.RegisterCommands<MiscCommands>();
             commands.RegisterCommands<ListenCommands>();
+            commands.RegisterCommands<EffectCommands>();
+            commands.RegisterCommands<IntroCommands>();
             commands.RegisterConverter(new StringLowercaseConverter());
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
@@ -303,6 +306,7 @@ internal static class Program
             Timeout = TimeSpan.FromSeconds(15)
         });
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<IntroHandler>(ServiceLifetime.Singleton));
 
         // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
         builder.Services.AddHostedService<DiscordBotService>();
@@ -323,6 +327,7 @@ internal static class Program
         // After Lavalink, so it stops before it.
         builder.Services.AddSingleton<VoiceTriggerService>();
         builder.Services.AddHostedService(services => services.GetRequiredService<VoiceTriggerService>());
+        builder.Services.AddHostedService<AloneWatcher>();
 
         #endregion
 

@@ -59,11 +59,14 @@ public static class Constants
     public const string GlobalTesters = "global_testers";
     public const string JoinPlayWaitMs = "join_play_wait_ms";
     public const string JoinPlaySettleMs = "join_play_settle_ms";
+    public const string LeaveWhenAloneSeconds = "leave_when_alone_seconds";
+    public const string IntroDelayMs = "intro_delay_ms";
+    public const string IntroCooldownMinutes = "intro_cooldown_minutes";
 
     public static readonly HashSet<string> ObservedSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints};
 
     public static readonly HashSet<string>
-        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs, JoinPlaySettleMs};
+        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs, JoinPlaySettleMs, LeaveWhenAloneSeconds, IntroDelayMs, IntroCooldownMinutes};
 
     public static readonly HashSet<string> HiddenSettingsKeys = new() {SillyZonkaWonka};
 
