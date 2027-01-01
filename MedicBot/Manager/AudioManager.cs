@@ -140,18 +140,24 @@ public partial class AudioManager : IAudioManager
             : path;
     }
 
-    public async Task AddTagAsync(AudioTrack audioTrack, string tagName)
+    public async Task<string> AddTagAsync(AudioTrack audioTrack, string tagName)
     {
         var tags = TrackText.CleanTags([tagName]);
-        if (tags.Count == 0 || audioTrack.Tags.Contains(tags[0]))
+        if (tags.Count == 0)
         {
-            return;
+            throw new ArgumentException("The tag is invalid, because it is empty.");
+        }
+
+        if (audioTrack.Tags.Contains(tags[0]))
+        {
+            return tags[0];
         }
 
         // The track was loaded before the question for the tag, so it can have changed since.
         var changed = await ChangeDetailsAsync(audioTrack.Id,
             current => (current.Name, current.Aliases ?? [], (current.Tags ?? []).Union(tags).ToList()));
         audioTrack.Tags = changed.Tags;
+        return tags[0];
     }
 
     public async Task DeleteAsync(string audioName, ulong userId)
@@ -270,8 +276,7 @@ public partial class AudioManager : IAudioManager
 
     public IEnumerable<RecentAudioTrack> GetRecentAudioTracks(ulong userId)
     {
-        return _audioPlaybackLogRepository.GetLastPlays(!CanGetNonGlobals(userId), 50)
-            .Select(l => new RecentAudioTrack { AudioTrack = l.AudioTrack, Count = l.Timestamp.Ticks });
+        return _audioPlaybackLogRepository.GetLastPlayed(!CanGetNonGlobals(userId), 50);
     }
 
     /// <summary>Returns the player of the guild, or null when the bot is not in a voice channel there.</summary>

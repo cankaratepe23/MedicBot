@@ -52,6 +52,14 @@ public static class SharePage
             """, "");
     }
 
+    public static string RenderProblem(string nonce)
+    {
+        return Layout("Something went wrong", nonce, "", """
+            <h1>Something went wrong</h1>
+            <p class="hint">The sound can't be loaded right now. Please try again later.</p>
+            """, "");
+    }
+
     private const string PlayIcon = "M8 5.1v13.8a.8.8 0 0 0 1.2.7l11-6.9a.8.8 0 0 0 0-1.4l-11-6.9A.8.8 0 0 0 8 5.1z";
     private const string PauseIcon = "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z";
 

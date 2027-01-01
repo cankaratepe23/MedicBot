@@ -262,9 +262,9 @@ public class AudioCommands : BaseCommandModule
                     return;
                 }
 
-                await _audioManager.AddTagAsync(foundTrack, replyContent);
+                var tag = await _audioManager.AddTagAsync(foundTrack, replyContent);
                 await reply.Result.RespondAsync(new DiscordMessageBuilder()
-                    .WithContent("Added tag " + replyContent + " to " + foundTrack.Name).WithAllowedMentions(Mentions.None));
+                    .WithContent("Added tag " + tag + " to " + foundTrack.Name).WithAllowedMentions(Mentions.None));
             }
             else
             {

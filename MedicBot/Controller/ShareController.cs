@@ -21,6 +21,13 @@ public class ShareController : ControllerBase
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> Delete(string code)
     {
-        return await _shareManager.DeleteAsync(code, User.GetUserId()) ? NoContent() : NotFound("This link does not exist.");
+        try
+        {
+            return await _shareManager.DeleteAsync(code, User.GetUserId()) ? NoContent() : NotFound("This link does not exist.");
+        }
+        catch (Exception e)
+        {
+            return this.Failed(e);
+        }
     }
 }

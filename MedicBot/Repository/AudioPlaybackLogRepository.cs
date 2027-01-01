@@ -31,26 +31,30 @@ public class AudioPlaybackLogRepository : IAudioPlaybackLogRepository
         return _collection.Find(t => t.UserId == userId).ToEnumerable();
     }
 
-    public List<AudioPlaybackLog> GetLastPlays(bool onlyGlobal, int limit)
+    public List<RecentAudioTrack> GetLastPlayed(bool onlyGlobal, int limit)
     {
         // Sorted like the index, so that MongoDB only reads the first entry of each track and not the whole log.
-        return _collection.Aggregate()
-            .Match(onlyGlobal ? Builders<AudioPlaybackLog>.Filter.Eq(l => l.AudioTrack.IsGlobal, true) : FilterDefinition<AudioPlaybackLog>.Empty)
+        var plays = _collection.Aggregate()
             .Sort(Builders<AudioPlaybackLog>.Sort.Ascending(l => l.AudioTrack.Id).Descending(l => l.Timestamp))
-            .Group(l => l.AudioTrack.Id, g => new { Last = g.First() })
-            .SortByDescending(g => g.Last.Timestamp)
-            .Limit(limit)
-            .ToList()
-            .ConvertAll(g => g.Last);
+            .Group(l => l.AudioTrack.Id, g => new { TrackId = g.Key, Last = g.First().Timestamp })
+            .Sort(new BsonDocument("Last", -1));
+        return WithTracks(plays, onlyGlobal, limit, g => g["Last"].ToUniversalTime().Ticks);
     }
 
     public List<RecentAudioTrack> GetMostPlayed(ulong userId, bool onlyGlobal, int limit)
     {
-        return _collection.Aggregate()
+        var plays = _collection.Aggregate()
             .Match(l => l.UserId == userId)
             .Group(l => l.AudioTrack.Id, g => new { TrackId = g.Key, Count = g.LongCount(), Last = g.Max(l => l.Timestamp) })
             // The last play decides between tracks that were played equally often.
-            .Sort(new BsonDocument { { "Count", -1 }, { "Last", -1 } })
+            .Sort(new BsonDocument { { "Count", -1 }, { "Last", -1 } });
+        return WithTracks(plays, onlyGlobal, limit, g => g["Count"].ToInt64());
+    }
+
+    /// <summary>Replaces the track IDs with the tracks. The log has copies of them, but as they were when they were played.</summary>
+    private static List<RecentAudioTrack> WithTracks<T>(IAggregateFluent<T> plays, bool onlyGlobal, int limit, Func<BsonDocument, long> count)
+    {
+        return plays
             .Lookup(AudioTrack.CollectionName, "TrackId", "_id", "Tracks")
             .Unwind("Tracks")
             .Match(onlyGlobal ? new BsonDocument("Tracks.IsGlobal", true) : [])
@@ -58,7 +62,7 @@ public class AudioPlaybackLogRepository : IAudioPlaybackLogRepository
             .ToList()
             .ConvertAll(g => new RecentAudioTrack
             {
-                AudioTrack = BsonSerializer.Deserialize<AudioTrack>(g["Tracks"].AsBsonDocument), Count = g["Count"].ToInt64()
+                AudioTrack = BsonSerializer.Deserialize<AudioTrack>(g["Tracks"].AsBsonDocument), Count = count(g)
             });
     }
 

@@ -78,8 +78,11 @@ public partial class AudioManager
             throw new UnauthorizedException("You need to be the owner of this audio track to change it.");
         }
 
-        var cleanName = TrackText.CleanName(name);
-        return await ChangeDetailsAsync(track.Id, _ => (cleanName, TrackText.CleanAliases(aliases, cleanName), TrackText.CleanTags(tags)));
+        return await ChangeDetailsAsync(track.Id, current =>
+        {
+            var cleanName = TrackText.CleanName(name, current.Name);
+            return (cleanName, TrackText.CleanAliases(aliases, cleanName, current.Aliases), TrackText.CleanTags(tags, current.Tags));
+        });
     }
 
     private async Task<AudioTrack> ChangeDetailsAsync(ObjectId id, Func<AudioTrack, (string Name, List<string> Aliases, List<string> Tags)> change)
@@ -160,7 +163,7 @@ public partial class AudioManager
             {
                 try
                 {
-                    var fileExtension = await _soundFileManager.GetExtensionAsync(filePath);
+                    var fileExtension = await _soundFileManager.GetExtensionAsync(filePath, fileName);
                     if (fileExtension is null)
                     {
                         summary.Skip(fileName, "not a sound");

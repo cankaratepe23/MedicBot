@@ -82,6 +82,17 @@ public static class SoundSamples
         return stream.ToArray();
     }
 
+    /// <summary>A TAR archive that ends after saying how large its only file is.</summary>
+    public static byte[] TarClaiming(string name, long size)
+    {
+        var header = Tar((name, []))[^1536..^1024];
+        Encoding.ASCII.GetBytes(Convert.ToString(size, 8).PadLeft(11, '0')).CopyTo(header, 124);
+        // The checksum is made with spaces in its own place.
+        header.AsSpan(148, 8).Fill((byte)' ');
+        Encoding.ASCII.GetBytes(Convert.ToString(header.Sum(b => b), 8).PadLeft(6, '0') + "\0").CopyTo(header, 148);
+        return header;
+    }
+
     public static byte[] GZip(byte[] content)
     {
         using var stream = new MemoryStream();

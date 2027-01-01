@@ -25,35 +25,47 @@ public static class ArchiveFile
     public static async Task ExtractAsync(string archivePath, string workPath, Func<string, string, Task> handle)
     {
         var total = 0L;
-        var number = 0;
+        var count = 0;
         foreach (var (entry, open) in ReadEntries(archivePath))
         {
-            var folders = (entry.Key ?? "").Split('/', '\\');
-            var name = folders[^1];
-            if (entry.IsDirectory || name.Length == 0 || folders.Contains("__MACOSX") || name.StartsWith("._") ||
-                JunkNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+            if (++count > Constants.MaxArchiveEntries)
             {
-                continue;
+                throw new ArgumentException($"The archive has too many files in it. The limit is {Constants.MaxArchiveEntries}.");
             }
 
             // A tiny archive can contain far more than the disk can hold. The size it claims is checked first, to stop early.
+            // Also for entries that nobody needs: moving on to the next one can mean unpacking them.
             ThrowIfTooLarge(total + entry.Size);
+            if (entry.IsDirectory)
+            {
+                total += Math.Max(0, entry.Size);
+                continue;
+            }
+
+            var folders = (entry.Key ?? "").Split('/', '\\');
+            var name = folders[^1];
+            var isJunk = name.Length == 0 || folders.Contains("__MACOSX") || name.StartsWith("._") ||
+                         JunkNames.Contains(name, StringComparer.OrdinalIgnoreCase);
 
             // Never the path from the archive, which could lead out of the folder.
-            var path = Path.Combine(workPath, $"{++number}");
+            var path = Path.Combine(workPath, $"{count}");
             await using (var source = open())
-            await using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            await using (var target = isJunk ? Stream.Null : new FileStream(path, FileMode.CreateNew, FileAccess.Write))
             {
+                // Junk is read too, because the size it claims can be wrong.
                 var buffer = new byte[81920];
-                for (int count; (count = await source.ReadAsync(buffer)) > 0;)
+                for (int length; (length = await source.ReadAsync(buffer)) > 0;)
                 {
-                    ThrowIfTooLarge(total += count);
-                    await target.WriteAsync(buffer.AsMemory(0, count));
+                    ThrowIfTooLarge(total += length);
+                    await target.WriteAsync(buffer.AsMemory(0, length));
                 }
             }
 
-            await handle(name, path);
-            File.Delete(path);
+            if (!isJunk)
+            {
+                await handle(name, path);
+                File.Delete(path);
+            }
         }
     }
 

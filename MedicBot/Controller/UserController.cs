@@ -93,6 +93,13 @@ public class UserController : ControllerBase
     [ProducesResponseType(typeof(IEnumerable<ShareDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetShares()
     {
-        return Ok(await _shareManager.GetSharesAsync(User.GetUserId()));
+        try
+        {
+            return Ok(await _shareManager.GetSharesAsync(User.GetUserId()));
+        }
+        catch (Exception e)
+        {
+            return this.Failed(e);
+        }
     }
 }

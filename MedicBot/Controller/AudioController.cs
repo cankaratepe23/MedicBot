@@ -204,7 +204,13 @@ public class AudioController : ControllerBase
             
             var lastUpdate = _audioManager.GetLatestUpdateTime();
 
-            Response.Headers.LastModified = lastUpdate.ToHttpDate();
+            // The header only has whole seconds, so a second change right after the first would look like none. A list that
+            // changed just now is sent without it, and the browser asks for all of it next time.
+            if (DateTimeOffset.UtcNow - lastUpdate > TimeSpan.FromSeconds(3))
+            {
+                Response.Headers.LastModified = lastUpdate.ToHttpDate();
+            }
+
             Response.Headers.CacheControl = "no-cache";
 
             if (Request.Headers.IfModifiedSince.Count != 0)
@@ -251,7 +257,7 @@ public class AudioController : ControllerBase
     // Without parameters: for those, ASP.NET would read the whole form first, with its own limits and error texts.
     [HttpPost]
     [RefuseOtherSites]
-    [DisableRequestSizeLimit]
+    [RequestSizeLimit(UploadForm.MaxRequestBytes)]
     [Authorize(Policy = "CombinedPolicy")]
     [ProducesResponseType(typeof(AudioTrackDto), StatusCodes.Status201Created)]
     public async Task<IActionResult> Add()

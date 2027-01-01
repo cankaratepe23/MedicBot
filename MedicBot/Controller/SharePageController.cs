@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using MedicBot.Manager;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Serilog;
 
 namespace MedicBot.Controller;
 
@@ -22,7 +23,6 @@ public class SharePageController : ControllerBase
     [HttpHead]
     public async Task<IActionResult> Page(string code)
     {
-        var track = await _shareManager.FindTrackAsync(code);
         var nonce = RandomNumberGenerator.GetHexString(32);
         Response.Headers.CacheControl = "no-cache";
         Response.Headers.ContentSecurityPolicy =
@@ -32,14 +32,27 @@ public class SharePageController : ControllerBase
         Response.Headers["Referrer-Policy"] = "no-referrer";
         HideFromSearchEngines();
 
-        // A relative address counts from the last slash, and the page opens with one at the end too.
-        var audioPath = Request.Path.Value!.EndsWith('/') ? "audio" : $"{code}/audio";
-        return new ContentResult
+        try
         {
-            Content = track is null ? SharePage.RenderNotFound(nonce) : SharePage.Render(track.Name, audioPath, _shareManager.GetUrl(code), nonce),
-            ContentType = "text/html; charset=utf-8",
-            StatusCode = track is null ? StatusCodes.Status404NotFound : StatusCodes.Status200OK
-        };
+            if (await _shareManager.FindTrackAsync(code) is not { } track)
+            {
+                return Html(SharePage.RenderNotFound(nonce), StatusCodes.Status404NotFound);
+            }
+
+            // A relative address counts from the last slash, and the page opens with one at the end too.
+            var audioPath = Request.Path.Value!.EndsWith('/') ? "audio" : $"{code}/audio";
+            return Html(SharePage.Render(track.Name, audioPath, _shareManager.GetUrl(code), nonce), StatusCodes.Status200OK);
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Could not show the page of a share link");
+            return Html(SharePage.RenderProblem(nonce), StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    private static ContentResult Html(string content, int status)
+    {
+        return new ContentResult { Content = content, ContentType = "text/html; charset=utf-8", StatusCode = status };
     }
 
     [HttpGet("audio")]
@@ -47,7 +60,14 @@ public class SharePageController : ControllerBase
     public async Task<IActionResult> Audio(string code, [FromQuery] bool download = false)
     {
         HideFromSearchEngines();
-        return await _shareManager.FindTrackAsync(code) is { } track ? this.SoundFile(track, download) : NotFound("This link does not work any more.");
+        try
+        {
+            return await _shareManager.FindTrackAsync(code) is { } track ? this.SoundFile(track, download) : NotFound("This link does not work any more.");
+        }
+        catch (Exception e)
+        {
+            return this.Failed(e);
+        }
     }
 
     private void HideFromSearchEngines() => Response.Headers["X-Robots-Tag"] = "noindex, nofollow";

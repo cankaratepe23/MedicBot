@@ -30,6 +30,19 @@ public static class Samples
         "SRzFBWSZTWcewPigAotpAAOAAAAggACClNBmMSlITYkpSE8XckU4UJCeM/phAQQGAAEJhMYABwsBAAEDBAICDPAAAMBEAAgKAcAPr+cAAAUBEREAYgBpAGcALgB3" +
         "AGEAdgAAABQKAQBNWfu7LZrdARIKAQCnw+i6LZrdARMKAQBNWfu7LZrdARUGAQAggLaBAAA=");
 
+    /// <summary>The same with the file renamed to "._g.wav", which looks like what a Mac adds to archives.</summary>
+    public static byte[] HugeJunkSevenZip()
+    {
+        var archive = HugeSevenZip.ToArray();
+        System.Text.Encoding.Unicode.GetBytes("._g.wav").CopyTo(archive, archive.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes("big.wav")));
+        // The checksum of the list of files at the end, and then the one of the start, which contains the first.
+        var listStart = 32 + (int)BinaryPrimitives.ReadInt64LittleEndian(archive.AsSpan(12));
+        var listLength = (int)BinaryPrimitives.ReadInt64LittleEndian(archive.AsSpan(20));
+        BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(28), Crc(archive[listStart..(listStart + listLength)]));
+        BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(8), Crc(archive[12..32]));
+        return archive;
+    }
+
     /// <summary>A tenth of a second of a 440 Hz tone.</summary>
     public static byte[] Wav()
     {

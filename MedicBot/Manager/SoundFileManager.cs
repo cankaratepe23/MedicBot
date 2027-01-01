@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using MedicBot.Options;
 using Microsoft.Extensions.Options;
@@ -17,6 +18,9 @@ public class SoundFileManager : ISoundFileManager
 
     private static readonly (string Format, string Extension)[] Extensions =
         [("mp3", ".mp3"), ("m4a", ".m4a"), ("ogg", ".ogg"), ("webm", ".webm"), ("wav", ".wav"), ("flac", ".flac"), ("aac", ".aac")];
+
+    // Photos from phones (HEIC, AVIF) are in the same container as m4a. These are the starts of the names of their kinds.
+    private static readonly string[] PhotoKinds = ["he", "mif", "msf", "avi"];
 
     private readonly UploadOptions _options;
 
@@ -69,9 +73,22 @@ public class SoundFileManager : ISoundFileManager
         return new SoundInfo(extension, duration);
     }
 
-    public async Task<string?> GetExtensionAsync(string path)
+    public async Task<string?> GetExtensionAsync(string path, string fileName)
     {
-        return GetExtensionFromStart(path) ?? (await InspectAsync(path))?.Extension;
+        return GetExtensionFromStart(path) switch
+        {
+            // Starting FFmpeg for each text or picture in a large archive would take minutes.
+            null when !HasSoundName(fileName) => null,
+            // The last two can also hold a video without sound.
+            null or ".m4a" or ".webm" => (await InspectAsync(path))?.Extension,
+            var extension => extension
+        };
+    }
+
+    private static bool HasSoundName(string fileName)
+    {
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        return extension == ".mp4" || Extensions.Any(e => e.Extension == extension);
     }
 
     public async Task<string?> ConvertToM4aAsync(string path)
@@ -179,12 +196,18 @@ public class SoundFileManager : ISoundFileManager
             _ when start.StartsWith("OggS"u8) => ".ogg",
             _ when start.StartsWith("fLaC"u8) => ".flac",
             _ when start.StartsWith("RIFF"u8) && start[8..].StartsWith("WAVE"u8) => ".wav",
-            _ when start[4..].StartsWith("ftyp"u8) => ".m4a",
+            _ when start[4..].StartsWith("ftyp"u8) => IsPhoto(start[8..]) ? null : ".m4a",
             _ when start.StartsWith((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3]) => ".webm",
             // Eleven bits that are set start each piece of an MP3 or AAC file. The next bits tell which one it is.
             [0xFF, var second, ..] when (second & 0xF6) == 0xF0 => ".aac",
             [0xFF, var second, ..] when (second & 0xE0) == 0xE0 && (second & 0x06) != 0 && (second & 0x18) != 0x08 => ".mp3",
             _ => null
         };
+    }
+
+    private static bool IsPhoto(ReadOnlySpan<byte> kind)
+    {
+        var text = Encoding.ASCII.GetString(kind);
+        return PhotoKinds.Any(k => text.StartsWith(k, StringComparison.Ordinal));
     }
 }

@@ -12,8 +12,13 @@ namespace MedicBot.Controller;
 /// </summary>
 public sealed class UploadForm : IDisposable
 {
+    /// <summary>
+    ///     For the whole request, with parts that nobody asked for. Far more than a file may have: browsers only show an answer
+    ///     after they sent everything, and an error if the connection is closed before.
+    /// </summary>
+    public const long MaxRequestBytes = 250 * 1024 * 1024;
+
     private const long MaxFileBytes = 50 * 1024 * 1024;
-    private const long MaxIgnoredBytes = 200 * 1024 * 1024;
     private const int MaxTextLength = 1000;
     private const int MaxParts = 100;
 
@@ -33,6 +38,11 @@ public sealed class UploadForm : IDisposable
         catch (Exception e)
         {
             form.Dispose();
+            if (e is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge })
+            {
+                throw new FileTooLargeException(MaxFileBytes);
+            }
+
             throw e is IOException or InvalidDataException ? new ArgumentException("The upload did not arrive completely. Please try again.", e) : e;
         }
     }
@@ -43,11 +53,6 @@ public sealed class UploadForm : IDisposable
             HeaderUtilities.RemoveQuotes(type.Boundary).Value is not { Length: > 0 } boundary)
         {
             throw new ArgumentException("This is not an upload.");
-        }
-
-        if (request.ContentLength > MaxFileBytes + MaxIgnoredBytes)
-        {
-            throw new FileTooLargeException(MaxFileBytes);
         }
 
         var reader = new MultipartReader(boundary, request.Body);
@@ -98,13 +103,9 @@ public sealed class UploadForm : IDisposable
             {
                 await target.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
             }
-            else if (total > MaxFileBytes + MaxIgnoredBytes)
-            {
-                break;
-            }
         }
 
-        // Read on until here: browsers only show the answer after they sent everything, and an error otherwise.
+        // Only after the last byte, or browsers would not show the answer.
         if (total > MaxFileBytes)
         {
             throw new FileTooLargeException(MaxFileBytes);

@@ -19,9 +19,15 @@ public static partial class TrackText
     /// <summary>As commands are typed in Discord: <see cref="StringLowercaseConverter" /> does it to every argument.</summary>
     public static string ToTurkishLower(this string text) => text.ToLower(Turkish);
 
+    /// <param name="current">What the track has now. Older tracks can have names that are not allowed any more, and may keep them.</param>
     /// <exception cref="ArgumentException">With a message for the person, if the name can't be used.</exception>
-    public static string CleanName(string? name)
+    public static string CleanName(string? name, string? current = null)
     {
+        if (name is not null && name == current)
+        {
+            return current;
+        }
+
         var cleaned = Clean(name);
         if (cleaned.Length == 0)
         {
@@ -37,22 +43,25 @@ public static partial class TrackText
         return cleaned;
     }
 
-    public static List<string> CleanAliases(IEnumerable<string?>? aliases, string name)
+    public static List<string> CleanAliases(IEnumerable<string?>? aliases, string name, List<string>? current = null)
     {
-        return CleanAll(aliases, MaxNameLength, "alias", "aliases").Where(a => a != name).ToList();
+        return CleanAll(aliases, current ?? [], MaxNameLength, "alias", "aliases").Where(a => a != name).ToList();
     }
 
-    public static List<string> CleanTags(IEnumerable<string?>? tags) => CleanAll(tags, MaxTagLength, "tag", "tags");
-
-    private static List<string> CleanAll(IEnumerable<string?>? texts, int maxLength, string kind, string kinds)
+    public static List<string> CleanTags(IEnumerable<string?>? tags, List<string>? current = null)
     {
-        var cleaned = (texts ?? []).Select(Clean).Where(t => t.Length > 0).Distinct().ToList();
-        if (cleaned.Count > MaxCount)
+        return CleanAll(tags, current ?? [], MaxTagLength, "tag", "tags");
+    }
+
+    private static List<string> CleanAll(IEnumerable<string?>? texts, List<string> current, int maxLength, string kind, string kinds)
+    {
+        var cleaned = (texts ?? []).Select(t => t is not null && current.Contains(t) ? t : Clean(t)).Where(t => t.Length > 0).Distinct().ToList();
+        if (cleaned.Count > Math.Max(MaxCount, current.Count))
         {
             throw new ArgumentException($"There are too many {kinds}. The limit is {MaxCount}.");
         }
 
-        foreach (var text in cleaned)
+        foreach (var text in cleaned.Except(current))
         {
             ThrowIfTooLong(text, maxLength, kind);
             // "tag:name" is how people search inside a tag.

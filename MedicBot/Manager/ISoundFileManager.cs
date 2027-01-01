@@ -11,9 +11,10 @@ public interface ISoundFileManager
 
     /// <summary>
     ///     Only the kind of sound, or null if it is none. Much faster for many files, because it only looks closely at those
-    ///     that do not start like a sound.
+    ///     where the start and the name do not already decide it.
     /// </summary>
-    Task<string?> GetExtensionAsync(string path);
+    /// <param name="fileName">The name that people gave the file.</param>
+    Task<string?> GetExtensionAsync(string path, string fileName);
 
     /// <summary>Returns the path of a new, smaller file next to the old one, or null if that did not work.</summary>
     Task<string?> ConvertToM4aAsync(string path);

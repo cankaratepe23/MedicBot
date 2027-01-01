@@ -144,13 +144,37 @@ public static class WebScenarios
 
             ExpectEmptyTemp(w);
         }),
+        ("web: the limit also counts parts of an upload that nobody asked for", async w =>
+        {
+            foreach (var sayLength in new[] { true, false })
+            {
+                var form = new MultipartFormDataContent { { new ByteArrayContent(new byte[260 * 1024 * 1024]), "junk" } };
+                try
+                {
+                    using var response = await w.CallApiAsync(HttpMethod.Post, "/Audio", w.Alice, r =>
+                    {
+                        r.Content = form;
+                        r.Headers.TransferEncodingChunked = sayLength ? null : true;
+                        // So that the answer can come before the content is sent.
+                        r.Headers.ExpectContinue = sayLength;
+                    });
+                    Check.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode, "Upload of 260 MB of something else");
+                    Check.Equal("The file is too large. The limit is 50 MB.", await response.Content.ReadAsStringAsync(), "Answer");
+                }
+                catch (HttpRequestException) when (!sayLength)
+                {
+                    // Also fine: the bot closes the connection while the rest is still being sent.
+                }
+            }
+        }),
         ("web: uploads work without FFmpeg", async w =>
         {
             w.BotSettings["MedicBot_Uploads__FfmpegPath"] = w.BotSettings["MedicBot_Uploads__FfprobePath"] = "no-such-program";
             await RestartAsync(w);
             try
             {
-                foreach (var (sound, extension) in new[] { (Samples.Wav(), ".wav"), (SoundSamples.Mp3, ".mp3"), (SoundSamples.Flac, ".flac"), (SoundSamples.WebM, ".webm") })
+                foreach (var (sound, extension) in new[] { (Samples.Wav(), ".wav"), (SoundSamples.Mp3, ".mp3"), (SoundSamples.Flac, ".flac"), (SoundSamples.WebM, ".webm"),
+                             (Samples.Opaque("\0\0\0\u0018ftypM4A ", 1000), ".m4a") })
                 {
                     var (status, text) = await UploadAsync(w, w.Alice, sound, "yalın");
                     Check.Equal(HttpStatusCode.Created, status, $"Upload of {extension} ({text})");
@@ -158,7 +182,7 @@ public static class WebScenarios
                     await DeleteTrackAsync(w, text);
                 }
 
-                foreach (var other in new[] { Samples.Png(40), Samples.Opaque("RIFF0000WEBP", 1000), "#!/bin/sh and more text"u8.ToArray(), [1, 2] })
+                foreach (var other in new[] { Samples.Png(40), Photo("heic"), Photo("avif"), Photo("mif1"), Samples.Opaque("RIFF0000WEBP", 1000), "#!/bin/sh and more text"u8.ToArray(), [1, 2] })
                 {
                     Check.Equal(HttpStatusCode.UnsupportedMediaType, (await UploadAsync(w, w.Alice, other, "yalın")).Status, "Something that is not a sound");
                 }
@@ -206,6 +230,54 @@ public static class WebScenarios
             await ChangeAsync(w, w.Alice, id, "zurna iki", [], []);
             Check.Equal(0, (await w.TrackAsync("zurna iki"))!["Aliases"].AsBsonArray.Count, "Aliases after removing all");
         }),
+        ("web: an older track keeps what would not be allowed any more, until somebody changes it", async w =>
+        {
+            await w.InsertTrackAsync("Ne?", ["Kim: ben"], ["a:b"], false);
+            var id = (await w.TrackAsync("Ne?"))!["_id"].ToString()!;
+            foreach (var (name, aliases, tags) in new (string, string[], string[])[]
+                     {
+                         ("Ne??", ["Kim: ben"], ["a:b"]), ("Ne?", ["kim: sen"], ["a:b"]), ("Ne?", ["Kim: ben"], ["a:b", "c:d"])
+                     })
+            {
+                Check.Equal(HttpStatusCode.BadRequest, (await ChangeAsync(w, w.Alice, id, name, aliases, tags)).Status, "A new text that is not allowed");
+            }
+
+            var (status, text) = await ChangeAsync(w, w.Alice, id, "Ne?", ["Kim: ben"], ["a:b", "YENİ"]);
+            Check.Equal(HttpStatusCode.OK, status, $"A new tag ({text})");
+            var track = (await w.TrackAsync("Ne?"))!;
+            Check.Equal("Kim: ben | a:b,yeni", $"{string.Join(",", track["Aliases"].AsBsonArray)} | {string.Join(",", track["Tags"].AsBsonArray)}", "Aliases and tags");
+            await w.Database.Tracks.DeleteOneAsync(new BsonDocument("Name", "Ne?"));
+        }),
+        ("web: *tag confirms what it stored", async w =>
+        {
+            foreach (var (typed, expected) in new[] { ("...", "The tag is invalid, because it is empty."), ("V1.", "Added tag v1 to ışık") })
+            {
+                await w.ExpectTextAsync(w.Alice, "*tag ışık", "Which tag");
+                await Task.Delay(200);
+                var mark = w.Discord.Mark();
+                await w.Discord.SayAsync(w.Alice, World.Text, typed);
+                await Wait.UntilAsync("an answer to the tag", () => w.Discord.ActionsSince(mark).Count > 0);
+                Check.Equal(expected, w.Discord.ActionsSince(mark)[0].Text, $"Answer to the tag '{typed}'");
+            }
+
+            Check.Equal("müzik,v1", string.Join(",", (await w.TrackAsync("ışık"))!["Tags"].AsBsonArray), "Tags");
+            await w.Database.Tracks.UpdateOneAsync(new BsonDocument("Name", "ışık"), Builders<BsonDocument>.Update.Pull("Tags", "v1"));
+        }),
+        ("web: two changes right after each other are both seen", async w =>
+        {
+            var id = (await w.TrackAsync("hoppala"))!["_id"].ToString()!;
+            for (var i = 0; i < 4; i++)
+            {
+                await ChangeAsync(w, w.Alice, id, "hoppala", [], [$"önce {i}"]);
+                using var first = await w.CallApiAsync(HttpMethod.Get, "/Audio", w.Alice);
+                await ChangeAsync(w, w.Alice, id, "hoppala", [], [$"sonra {i}"]);
+                using var second = await w.CallApiAsync(HttpMethod.Get, "/Audio", w.Alice, r => r.Headers.IfModifiedSince = first.Content.Headers.LastModified);
+                Check.Equal(HttpStatusCode.OK, second.StatusCode, "The list after the second change");
+                Check.Contains($"sonra {i}", await second.Content.ReadAsStringAsync(), "The list after the second change");
+            }
+
+            await ChangeAsync(w, w.Alice, id, "hoppala", [], []);
+        }),
         ("web: a play does not undo a change that was made meanwhile", async w =>
         {
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
@@ -228,7 +300,8 @@ public static class WebScenarios
             await w.Database.Tracks.UpdateOneAsync(new BsonDocument("Name", "silinecek"), Builders<BsonDocument>.Update.Set("IsGlobal", true));
             // The newest change is another track, so the time of the newest change stays the same.
             await ChangeAsync(w, w.Alice, (await w.TrackAsync("hoppala"))!["_id"].ToString()!, "hoppala", [], []);
-            await Task.Delay(1100);
+            // Right after a change, the list is always sent.
+            await Task.Delay(3100);
             using var list = await w.CallApiAsync(HttpMethod.Get, "/Audio", w.Alice);
             foreach (var user in new[] { w.Bob, w.BotOwner })
             {
@@ -353,6 +426,38 @@ public static class WebScenarios
                 Check.Equal(HttpStatusCode.NotFound, (await OpenAsync(w, path + "/audio")).Status, $"GET {path}/audio");
             }
 
+            await w.Database.Shares.DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
+        }),
+        ("web: without the database, share links say that something went wrong", async w =>
+        {
+            var code = await ShareAsync(w, w.Alice, (await w.TrackAsync("ışık"))!["_id"].ToString()!);
+            // A view that fails when it is read.
+            await w.Database.Db.RenameCollectionAsync("shares", "sharesAway");
+            try
+            {
+                await w.Database.Db.RunCommandAsync<BsonDocument>(BsonDocument.Parse(
+                    """{ create: "shares", viewOn: "audioTracks", pipeline: [{ $project: { _id: { $toInt: "$Name" }, UserId: { $toInt: "$Name" } } }] }"""));
+                var page = await OpenAsync(w, $"/s/{code}");
+                Check.Equal(HttpStatusCode.InternalServerError, page.Status, "Page");
+                Check.Contains("text/html", page.Response.Content.Headers.ContentType?.ToString() ?? "", "Type of the page");
+                Check.Contains("<h1>Something went wrong</h1>", page.Text, "Page");
+                foreach (var (method, path, user) in new[]
+                         {
+                             (HttpMethod.Get, $"/s/{code}/audio", null), (HttpMethod.Delete, $"/Share/{code}", w.Alice), (HttpMethod.Get, "/User/@me/Shares", w.Alice)
+                         })
+                {
+                    using var response = await w.CallApiAsync(method, path, user);
+                    Check.Equal(HttpStatusCode.InternalServerError, response.StatusCode, $"{method} {path}");
+                    Check.Equal("Something went wrong. Please try again later.", await response.Content.ReadAsStringAsync(), $"{method} {path}");
+                }
+            }
+            finally
+            {
+                await w.Database.Db.DropCollectionAsync("shares");
+                await w.Database.Db.RenameCollectionAsync("sharesAway", "shares");
+            }
+
+            Check.Equal(HttpStatusCode.OK, (await OpenAsync(w, $"/s/{code}")).Status, "The page afterwards");
             await w.Database.Shares.DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
         }),
         ("web: a shared sound can be played, searched and downloaded without a login", async w =>
@@ -489,13 +594,17 @@ public static class WebScenarios
             }
 
             var deleted = new BsonDocument(tracks[0]) { ["_id"] = ObjectId.GenerateNewId(), ["Name"] = "silinmiş" };
-            var renamed = new BsonDocument(tracks[1]) { ["Name"] = "eski ad" };
+            var renamed = new BsonDocument(tracks[1]) { ["Name"] = "eski ad", ["Aliases"] = new BsonArray(), ["Tags"] = new BsonArray() };
             await WithLogAsync(w, [(w.Bob, tracks[0], 40), (w.Bob, renamed, 60), (w.Bob, tracks[2], 50), (w.Bob, deleted, 90), (w.Alice, tracks[3], 99)], async () =>
             {
                 var frequent = (await w.GetJsonAsync("/Audio/Frequent", w.Bob)).AsArray();
                 Check.Equal("şarkı, zurna iki, zurna bir", string.Join(", ", frequent.Take(3).Select(t => t!["name"])), "Most played");
                 Check.That(frequent.All(t => (string?)t!["name"] is not ("silinmiş" or "eski ad")), "A deleted track or an old name is in the list.");
                 Check.Equal(false, (bool)frequent[0]!["canEdit"]!, "Bob may edit Alice's track");
+                var recents = (await w.GetJsonAsync("/Audio/Recents", w.Alice)).AsArray().Select(r => r!["audioTrackDto"]!).ToList();
+                Check.That(recents.All(t => (string?)t["name"] is not ("silinmiş" or "eski ad")), "A deleted track or an old name is in the recent sounds.");
+                var changed = recents.Single(t => (string?)t["name"] == "şarkı");
+                Check.Equal("türkü | müzik", $"{string.Join(",", changed["aliases"]!.AsArray())} | {string.Join(",", changed["tags"]!.AsArray())}", "Aliases and tags in the recent sounds");
                 await AsTesterAsync(w, w.Bob, async () =>
                     Check.Equal("zurna iki", (string?)(await w.GetJsonAsync("/Audio/Frequent", w.Bob)).AsArray().First()!["name"], "Most played, of the global tracks"));
             });
@@ -530,7 +639,7 @@ public static class WebScenarios
             // Reads one entry per track instead of the whole log.
             var plan = await w.Database.Db.RunCommandAsync<BsonDocument>(BsonDocument.Parse("""
                 { explain: { aggregate: "audioPlaybackLogs", cursor: {}, pipeline: [
-                  { $sort: { "AudioTrack._id": 1, Timestamp: -1 } }, { $group: { _id: "$AudioTrack._id", _v: { $first: "$$ROOT" } } }] } }
+                  { $sort: { "AudioTrack._id": 1, Timestamp: -1 } }, { $group: { _id: "$AudioTrack._id", _v: { $first: "$Timestamp" } } }] } }
                 """));
             Check.Contains("DISTINCT_SCAN", plan.ToString(), "Plan for the recent sounds");
         }),
@@ -580,9 +689,10 @@ public static class WebScenarios
             await w.ExpectTextAsync(w.Alice, "*add paket", "Added 1 sound.", new FakeAttachment("a.zip", SoundSamples.Zip(turkish, ("Ağır ŞİİR.wav", Samples.Wav()))));
             await w.ExpectThumbsUpAsync(w.Alice, "*delete ağır şiir");
 
-            var many = Enumerable.Range(0, 50).Select(i => ($"{i} {new string('x', 120)}.txt", "text"u8.ToArray())).ToArray();
+            // So many that looking closely at each of them would take too long for an answer.
+            var many = Enumerable.Range(0, 400).Select(i => ($"{i} {new string('x', 120)}.txt", "text"u8.ToArray())).ToArray();
             var answer = await w.AskAsync(w.Alice, "*add paket", new FakeAttachment("a.zip", SoundSamples.Zip(many)));
-            Check.Contains("Nothing was added. Skipped 50:", answer.Text, "Answer for many files");
+            Check.Contains("Nothing was added. Skipped 400:", answer.Text, "Answer for many files");
             Check.Contains(" more", answer.Text[^10..], "End of the answer for many files");
 
             foreach (var (fileName, content, expected) in new[]
@@ -590,14 +700,39 @@ public static class WebScenarios
                          ("a.zip", "no archive at all"u8.ToArray(), "can't be opened"), ("a.rar", Samples.Png(10), "can't be opened"),
                          ("a.tar.gz", new byte[500], "can't be opened"), ("a.zip", SoundSamples.Zip(), "no files"),
                          ("a.7z", Samples.SevenZip[..100], "can't be opened"),
-                         ("a.zip", SoundSamples.Zip((".DS_Store", [1])), "no files")
+                         ("a.zip", SoundSamples.Zip((".DS_Store", [1])), "no files"),
+                         // What is left out must be unpacked too, to get to the next file.
+                         ("a.7z", Samples.HugeJunkSevenZip(), "too large"),
+                         ("a.tar.gz", SoundSamples.GZip(SoundSamples.TarClaiming("__MACOSX/x", 2L << 30)), "too large"),
+                         ("a.tar.gz", SoundSamples.GZip(SoundSamples.Tar(Enumerable.Range(0, 2001).Select(i => ($"{i}.txt", new byte[1])).ToArray())), "too many files")
                      })
             {
                 await w.ExpectTextAsync(w.Alice, "*add paket", expected, new FakeAttachment(fileName, content));
                 ExpectEmptyTemp(w);
             }
+        }),
+        ("web: photos and videos in an archive are not sounds", async w =>
+        {
+            var upload = (await UploadAsync(w, w.Alice, Samples.Wav(), "telefon")).Text;
+            var m4a = File.ReadAllBytes(w.InBotFolder("res/telefon.m4a"));
+            await DeleteTrackAsync(w, upload);
+            var answer = await w.AskAsync(w.Alice, "*add paket", new FakeAttachment("a.zip", SoundSamples.Zip(
+                ("IMG_1.heic", Photo("heic")), ("IMG_2.m4a", Photo("mif1")), ("film.mp4", Photo("isom")), ("foto.png", Samples.Png(10)),
+                ("telefon bir.m4a", m4a), ("telefon iki", SoundSamples.WebM))));
+            Check.Equal("""
+                        Added 2 sounds. Skipped 4:
+                        - `IMG_1.heic`: not a sound
+                        - `IMG_2.m4a`: not a sound
+                        - `film.mp4`: not a sound
+                        - `foto.png`: not a sound
+                        """.ReplaceLineEndings("\n"), answer.Text, "Answer");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete telefon bir");
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete telefon iki");
         })
     ];
+
+    /// <summary>Starts like an m4a file, but the kind says what is in it.</summary>
+    private static byte[] Photo(string kind) => Samples.Opaque($"\0\0\0\u0018ftyp{kind}", 1000);
 
     private static async Task<(HttpStatusCode Status, string Text)> UploadAsync(World w, FakeUser? user, byte[]? sound, string? name,
         string[]? aliases = null, string[]? tags = null, string fileName = "blob", bool sayLength = true)
@@ -729,11 +864,12 @@ public static class WebScenarios
         }
     }
 
-    /// <summary>Compares with the whole log, read and sorted here, which is how the bot did it before.</summary>
+    /// <summary>Compares with the whole log, read and sorted here.</summary>
     private static async Task ExpectRecentsAsync(World w, FakeUser user, bool onlyGlobal)
     {
+        var visible = (await w.Database.Tracks.Find(onlyGlobal ? new BsonDocument("IsGlobal", true) : []).ToListAsync()).Select(t => t["_id"]).ToHashSet();
         var expected = (await w.Database.PlaybackLogs.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync())
-            .Where(l => !onlyGlobal || l["AudioTrack"]["IsGlobal"].AsBoolean)
+            .Where(l => visible.Contains(l["AudioTrack"]["_id"]))
             .OrderByDescending(l => l["Timestamp"].ToUniversalTime()).DistinctBy(l => l["AudioTrack"]["_id"]).Take(50)
             .Select(l => $"{l["AudioTrack"]["_id"]} {l["Timestamp"].ToUniversalTime().Ticks}").ToList();
         var recents = (await w.GetJsonAsync("/Audio/Recents", user)).AsArray().Select(r => $"{r!["audioTrackDto"]!["id"]} {r["order"]}").ToList();
