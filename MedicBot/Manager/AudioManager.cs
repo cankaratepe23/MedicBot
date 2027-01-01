@@ -352,13 +352,16 @@ public class AudioManager : IAudioManager
 
     /// <summary>
     ///     The first sound after a fresh join used to be silent: Lavalink accepts the track before its voice connection
-    ///     (including the DAVE handshake) is up. Wait until Lavalink reports the player as connected, or for at most
-    ///     the <c>join_play_wait_ms</c> setting (default 2000 ms; 0 or less turns the wait off).
+    ///     is up. Wait until Lavalink reports the player as connected, or for at most the <c>join_play_wait_ms</c>
+    ///     setting (default 2000 ms; 0 or less turns both waits off).
+    ///     Connected can still be too early for the listeners, who need new encryption keys (DAVE) first. Measured on
+    ///     Discord: tracks started within 11 ms of joining lost their first 360 to 610 ms (5 of 5), tracks started after
+    ///     105 ms lost nothing (2 of 2). So never start earlier than <c>join_play_settle_ms</c> (default 150 ms) after
+    ///     joining. Keep this short, because joining and playing at once is a main feature.
     /// </summary>
     private async Task WaitForVoiceConnectionAsync(LavalinkPlayer player)
     {
-        var configuredWait = _settingsRepository.Get(Constants.JoinPlayWaitMs, true)?.Value;
-        var maxWaitMs = configuredWait is null ? 2000 : Convert.ToInt32(configuredWait);
+        var maxWaitMs = GetMilliseconds(Constants.JoinPlayWaitMs, 2000);
         if (maxWaitMs <= 0)
         {
             return;
@@ -373,6 +376,18 @@ public class AudioManager : IAudioManager
         // Logged either way, to tune join_play_wait_ms: Lavalink only refreshes IsConnected with its player updates.
         Log.Information("After joining, Lavalink reported the voice connection as {State} after {Ms} ms (max wait {MaxWaitMs} ms)",
             player.ConnectionState.IsConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
+
+        var remainingMs = GetMilliseconds(Constants.JoinPlaySettleMs, 150) - (int)stopwatch.ElapsedMilliseconds;
+        if (remainingMs > 0)
+        {
+            await Task.Delay(remainingMs);
+        }
+    }
+
+    private int GetMilliseconds(string settingKey, int defaultValue)
+    {
+        var value = _settingsRepository.Get(settingKey, true)?.Value;
+        return value is null ? defaultValue : Convert.ToInt32(value);
     }
 
     private bool CanGetNonGlobals(ulong? userId, DiscordGuild? guild = null)

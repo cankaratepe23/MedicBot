@@ -69,15 +69,24 @@ public static class Scenarios
         {
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
             await LeaveIfJoinedAsync(w);
+            var noWait = Builders<BsonDocument>.Filter.Eq("Key", "join_play_settle_ms");
             w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(900);
             try
             {
                 var track = await w.PlayAsync(w.Alice, "*play hoppala");
-                Check.That(track.Audible, "The track started before the voice connection was ready.");
+                Check.That(track.SinceConnected is not null, "The track started before the voice connection was ready.");
+
+                // A fast connection: on Discord, listeners miss the start of a track that is played right after joining.
+                await LeaveIfJoinedAsync(w);
+                w.Lavalink.VoiceConnectDelay = TimeSpan.Zero;
+                await w.Database.Settings.UpdateOneAsync(noWait, Builders<BsonDocument>.Update.Set("Value", 500));
+                track = await w.PlayAsync(w.Alice, "*play hoppala");
+                Check.That(track.SinceConnected > TimeSpan.FromMilliseconds(400), $"The track started only {track.SinceConnected} after the connection was up.");
             }
             finally
             {
                 w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(50);
+                await w.Database.Settings.UpdateOneAsync(noWait, Builders<BsonDocument>.Update.Set("Value", 0));
             }
         }),
         ("play: Turkish letters, capitals, typos and aliases", async w =>

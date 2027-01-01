@@ -6,8 +6,8 @@ using System.Text.Json.Nodes;
 namespace MedicBot.Harness;
 
 /// <summary>A track that the bot started.</summary>
-/// <param name="Audible">False when it started before the voice connection was up, so nobody heard the beginning.</param>
-public sealed record StartedTrack(string GuildId, string File, bool Audible);
+/// <param name="SinceConnected">Time since the voice connection was up, or null if it was not.</param>
+public sealed record StartedTrack(string GuildId, string File, TimeSpan? SinceConnected);
 
 /// <summary>The parts of Lavalink v4 that the bot uses. Tracks are "played" by recording them.</summary>
 public sealed class FakeLavalink
@@ -17,6 +17,7 @@ public sealed class FakeLavalink
         public JsonNode? Track { get; set; }
         public JsonNode? Voice { get; set; }
         public volatile bool Connected;
+        public DateTime ConnectedAt;
     }
 
     private const string SessionId = "harness-lavalink";
@@ -126,7 +127,7 @@ public sealed class FakeLavalink
             player.Track = TrackJson(identifier);
             lock (_started)
             {
-                _started.Add(new StartedTrack(guildId, identifier, player.Connected));
+                _started.Add(new StartedTrack(guildId, identifier, player.Connected ? DateTime.UtcNow - player.ConnectedAt : null));
             }
 
             await SendAsync(new JsonObject
@@ -139,6 +140,7 @@ public sealed class FakeLavalink
     private async Task ConnectVoiceAsync(string guildId, Player player)
     {
         await Task.Delay(VoiceConnectDelay);
+        player.ConnectedAt = DateTime.UtcNow;
         player.Connected = true;
         // Lavalink reports the new state once the voice gateway is ready.
         await SendAsync(new JsonObject { ["op"] = "playerUpdate", ["guildId"] = guildId, ["state"] = StateJson(player) });
