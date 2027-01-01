@@ -82,9 +82,18 @@ public static class Scenarios
                 await w.Database.Settings.UpdateOneAsync(noWait, Builders<BsonDocument>.Update.Set("Value", 500));
                 track = await w.PlayAsync(w.Alice, "*play hoppala");
                 Check.That(track.SinceConnected > TimeSpan.FromMilliseconds(400), $"The track started only {track.SinceConnected} after the connection was up.");
+
+                // Joining and playing at once must stay fast when Lavalink's own update comes late.
+                await LeaveIfJoinedAsync(w);
+                w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(50);
+                w.Lavalink.IsUpdateLate = true;
+                await w.Database.Settings.UpdateOneAsync(noWait, Builders<BsonDocument>.Update.Set("Value", 0));
+                track = await w.PlayAsync(w.Alice, "*play hoppala");
+                Check.That(track.SinceConnected < TimeSpan.FromMilliseconds(500), $"The track started {track.SinceConnected} after the connection was up.");
             }
             finally
             {
+                w.Lavalink.IsUpdateLate = false;
                 w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(50);
                 await w.Database.Settings.UpdateOneAsync(noWait, Builders<BsonDocument>.Update.Set("Value", 0));
             }

@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
 using DSharpPlus.Entities;
@@ -30,6 +31,7 @@ public class AudioManager : IAudioManager
     private readonly ISettingsRepository _settingsRepository;
     private readonly IUserManager _userManager;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly AudioServiceOptions _lavalinkOptions;
     private readonly string _audioTracksPath;
     private readonly string _tempFilesPath;
 
@@ -43,7 +45,8 @@ public class AudioManager : IAudioManager
         IAudioPlaybackLogRepository audioPlaybackLogRepository,
         ISettingsRepository settingsRepository,
         IUserManager userManager,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        IOptions<AudioServiceOptions> lavalinkOptions)
     {
         _client = client;
         _audioService = audioService;
@@ -53,6 +56,7 @@ public class AudioManager : IAudioManager
         _settingsRepository = settingsRepository;
         _userManager = userManager;
         _httpClientFactory = httpClientFactory;
+        _lavalinkOptions = lavalinkOptions.Value;
         _audioTracksPath = Constants.AudioTracksPath;
         _tempFilesPath = Constants.TempFilesPath;
     }
@@ -376,19 +380,47 @@ public class AudioManager : IAudioManager
         }
 
         var stopwatch = Stopwatch.StartNew();
-        while (!player.ConnectionState.IsConnected && stopwatch.ElapsedMilliseconds < maxWaitMs)
+        bool isConnected;
+        while (!(isConnected = player.ConnectionState.IsConnected || await IsConnectedNowAsync(player)) &&
+               stopwatch.ElapsedMilliseconds < maxWaitMs)
         {
             await Task.Delay(25);
         }
 
-        // Logged either way, to tune join_play_wait_ms: Lavalink only refreshes IsConnected with its player updates.
+        // Logged either way, to tune join_play_wait_ms.
         Log.Information("After joining, Lavalink reported the voice connection as {State} after {Ms} ms (max wait {MaxWaitMs} ms)",
-            player.ConnectionState.IsConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
+            isConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
 
         var remainingMs = GetMilliseconds(Constants.JoinPlaySettleMs, 150) - (int)stopwatch.ElapsedMilliseconds;
         if (remainingMs > 0)
         {
             await Task.Delay(remainingMs);
+        }
+    }
+
+    /// <summary>
+    ///     Asks Lavalink. Its own updates come every five seconds, so when the first one is sent just before the connection
+    ///     is up, waiting for the next one would take the whole <c>join_play_wait_ms</c>.
+    /// </summary>
+    /// <remarks>Lavalink4NET can ask for a player too, but leaves out the connection state.</remarks>
+    private async Task<bool> IsConnectedNowAsync(LavalinkPlayer player)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                new Uri(_lavalinkOptions.BaseAddress, $"/v4/sessions/{player.SessionId}/players/{player.GuildId}"));
+            request.Headers.TryAddWithoutValidation("Authorization", _lavalinkOptions.Passphrase);
+            using var response = await _httpClientFactory.CreateClient().SendAsync(request, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(timeout.Token), default, timeout.Token);
+            return body.RootElement.GetProperty("state").GetProperty("connected").GetBoolean();
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException)
+        {
+            // Lavalink's own update is still there as a fallback.
+            Log.Warning(e, "Could not ask Lavalink for the voice connection");
+            return false;
         }
     }
 

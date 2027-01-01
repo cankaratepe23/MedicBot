@@ -29,6 +29,9 @@ public sealed class FakeLavalink
     /// <summary>How long the voice connection takes after a join. Real ones need the DAVE handshake.</summary>
     public TimeSpan VoiceConnectDelay { get; set; } = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>Lavalink sends an update every five seconds. If one is sent just before the connection is up, the next one is late.</summary>
+    public bool IsUpdateLate { get; set; }
+
     /// <summary>Refuses connections, as if Lavalink were not running.</summary>
     public bool IsDown { get; set; }
 
@@ -142,7 +145,11 @@ public sealed class FakeLavalink
         await Task.Delay(VoiceConnectDelay);
         player.ConnectedAt = DateTime.UtcNow;
         player.Connected = true;
-        // Lavalink reports the new state once the voice gateway is ready.
+        if (IsUpdateLate)
+        {
+            return;
+        }
+
         await SendAsync(new JsonObject { ["op"] = "playerUpdate", ["guildId"] = guildId, ["state"] = StateJson(player) });
     }
 
