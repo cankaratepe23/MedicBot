@@ -28,6 +28,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("JoinGuild/{guildId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> JoinGuild(ulong guildId)
     {
@@ -44,6 +45,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("JoinChannel/{channelId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> JoinChannel(ulong channelId)
     {
@@ -60,6 +62,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("Leave/{guildId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> Leave(ulong guildId)
     {
@@ -76,6 +79,7 @@ public class AudioController : ControllerBase
     }
 
     [HttpGet("Play/{guildId}")]
+    [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> Play(ulong guildId, [FromQuery] string audioNameOrId,
         [FromQuery] bool searchById = false)

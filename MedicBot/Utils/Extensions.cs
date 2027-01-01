@@ -17,6 +17,36 @@ public static class Extensions
     }
 
     /// <summary>
+    ///     Downloads a file, and stops when it gets larger than <see cref="Constants.MaxDownloadBytes" />, so that a wrong
+    ///     or hostile link can't fill the disk.
+    /// </summary>
+    public static async Task DownloadAsync(this HttpClient client, string url, Stream target)
+    {
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        await using var source = await response.Content.ReadAsStreamAsync();
+        var buffer = new byte[81920];
+        var total = response.Content.Headers.ContentLength ?? 0;
+        for (long received = 0; total <= Constants.MaxDownloadBytes;)
+        {
+            var count = await source.ReadAsync(buffer);
+            if (count == 0)
+            {
+                return;
+            }
+
+            received += count;
+            total = Math.Max(total, received);
+            if (total <= Constants.MaxDownloadBytes)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, count));
+            }
+        }
+
+        throw new ArgumentException($"The file is too large. The limit is {Constants.MaxDownloadBytes / 1024 / 1024} MB.");
+    }
+
+    /// <summary>
     ///     Checks whether the given string contains any of the invalid characters listed in the Constants store.
     /// </summary>
     /// <returns>True, for strings that don't contain any invalid characters.</returns>

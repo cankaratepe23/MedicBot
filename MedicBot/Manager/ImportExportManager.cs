@@ -23,7 +23,9 @@ public class ImportExportManager : IImportExportManager
         var client = _httpClientFactory.CreateClient();
         string jsonString;
         {
-            await using var stream = await client.GetStreamAsync(url);
+            using var stream = new MemoryStream();
+            await client.DownloadAsync(url, stream);
+            stream.Position = 0;
             using var streamReader = new StreamReader(stream);
             jsonString = await streamReader.ReadToEndAsync();
         }

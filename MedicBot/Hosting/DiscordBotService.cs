@@ -2,6 +2,7 @@ using DSharpPlus;
 using DSharpPlus.CommandsNext;
 using DSharpPlus.Exceptions;
 using DSharpPlus.Interactivity;
+using MedicBot.EventHandler;
 using Serilog;
 
 namespace MedicBot.Hosting;
@@ -17,10 +18,13 @@ namespace MedicBot.Hosting;
 public sealed class DiscordBotService : IHostedService
 {
     private readonly DiscordClient _client;
+    private readonly IVoiceStateHandler _voiceStateHandler;
 
-    public DiscordBotService(DiscordClient client, CommandsNextExtension commands, InteractivityExtension interactivity)
+    public DiscordBotService(DiscordClient client, CommandsNextExtension commands, InteractivityExtension interactivity,
+        IVoiceStateHandler voiceStateHandler)
     {
         _client = client;
+        _voiceStateHandler = voiceStateHandler;
         Log.Information("CommandsNext ready with {CommandCount} commands; Interactivity ready",
             commands.RegisteredCommands.Count);
     }
@@ -50,6 +54,15 @@ public sealed class DiscordBotService : IHostedService
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        try
+        {
+            _voiceStateHandler.StopTracking();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "Could not save the points of everyone in voice");
+        }
+
         await _client.DisconnectAsync();
     }
 }

@@ -43,13 +43,21 @@ public sealed class TestDatabase : IAsyncDisposable
         var started = false;
         if (await DockerAsync("port", Container, "27017/tcp") is null)
         {
-            started = true;
-            await DockerAsync("rm", "-f", Container);
-            _ = await DockerAsync("run", "-d", "--rm", "--name", Container, "-p", "127.0.0.1::27017", Image)
-                ?? throw new InvalidOperationException("Docker could not start the test database. Is Docker Desktop running?");
+            // Without -f: this only removes a stopped container, never one that a parallel run has just started.
+            await DockerAsync("rm", Container);
+            started = await DockerAsync("run", "-d", "--rm", "--name", Container, "-p", "127.0.0.1::27017", Image) is not null;
         }
 
-        var address = (await DockerAsync("port", Container, "27017/tcp"))!.Split('\n')[0].Trim();
+        // If starting it failed, a parallel run was probably faster, and its container is ready in a moment.
+        string? port = null;
+        for (var attempt = 0; attempt < 20 && string.IsNullOrWhiteSpace(port); attempt++)
+        {
+            port = await DockerAsync("port", Container, "27017/tcp");
+            await Task.Delay(string.IsNullOrWhiteSpace(port) ? 500 : 0);
+        }
+
+        var address = port?.Split('\n')[0].Trim()
+                      ?? throw new InvalidOperationException("Docker could not start the test database. Is Docker Desktop running?");
         var connectionString = $"mongodb://{address}/?directConnection=true";
         var settings = MongoClientSettings.FromConnectionString(connectionString);
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(3);

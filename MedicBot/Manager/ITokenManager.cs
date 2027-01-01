@@ -4,7 +4,7 @@ public interface ITokenManager
 {
     TimeSpan AccessTokenLifetime { get; }
     TimeSpan RefreshTokenLifetime { get; }
-    string GenerateTemporaryToken(string userId, TimeSpan? duration = null);
+    string GenerateTemporaryToken(string userId, TimeSpan? duration = null, bool canCreateTokens = true);
 
     /// <summary>
     ///     A token for share links. It only opens the given audio track, and does not say who shared it.

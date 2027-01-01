@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
 using DSharpPlus.Entities;
@@ -32,7 +33,7 @@ public class AudioManager : IAudioManager
     private readonly string _audioTracksPath;
     private readonly string _tempFilesPath;
 
-    private readonly Dictionary<ulong, Queue<AudioTrack>> _lastPlayedTracks = new();
+    private readonly ConcurrentDictionary<ulong, ConcurrentQueue<AudioTrack>> _lastPlayedTracks = new();
 
     public AudioManager(
         DiscordClient client,
@@ -152,9 +153,9 @@ public class AudioManager : IAudioManager
         Log.Information("Downloading file to {FilePath}", filePath);
         try
         {
-            await using var stream = await _httpClientFactory.CreateClient().GetStreamAsync(url);
+            var client = _httpClientFactory.CreateClient();
             await using var fileStream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write);
-            await stream.CopyToAsync(fileStream);
+            await client.DownloadAsync(url, fileStream);
         }
         catch
         {
@@ -355,8 +356,8 @@ public class AudioManager : IAudioManager
     ///     is up. Wait until Lavalink reports the player as connected, or for at most the <c>join_play_wait_ms</c>
     ///     setting (default 2000 ms; 0 or less turns both waits off).
     ///     Connected can still be too early for the listeners, who need new encryption keys (DAVE) first. Measured on
-    ///     Discord: tracks started within 11 ms of joining lost their first 360 to 610 ms (5 of 5), tracks started after
-    ///     105 ms lost nothing (2 of 2). So never start earlier than <c>join_play_settle_ms</c> (default 150 ms) after
+    ///     Discord, complete first sounds after waiting 0 ms: 0 of 5, 50 ms: 1 of 3, 100 ms: 2 of 3, 150 ms: 7 of 7. The
+    ///     shorter waits were not heard sooner, the beginning was only missing. So never start earlier than <c>join_play_settle_ms</c> (default 150 ms) after
     ///     joining. Keep this short, because joining and playing at once is a main feature.
     /// </summary>
     private async Task WaitForVoiceConnectionAsync(LavalinkPlayer player)
@@ -525,18 +526,11 @@ public class AudioManager : IAudioManager
             throw new FileNotFoundException($"The file of {audioTrack.Name} does not exist.");
         }
 
-        if (!_lastPlayedTracks.TryGetValue(guild.Id, out Queue<AudioTrack>? value))
+        var lastPlayed = _lastPlayedTracks.GetOrAdd(guild.Id, _ => new ConcurrentQueue<AudioTrack>());
+        lastPlayed.Enqueue(audioTrack);
+        while (lastPlayed.Count > 10 && lastPlayed.TryDequeue(out _))
         {
-            value = new Queue<AudioTrack>(10);
-            _lastPlayedTracks.Add(guild.Id, value);
         }
-
-        if (value.Count >= 10)
-        {
-            _ = value.Dequeue();
-        }
-
-        value.Enqueue(audioTrack);
 
         await connection.PlayFileAsync(new FileInfo(audioTrack.Path));
         var audioPrice = audioTrack.CalculateAndSetPrice(_settingsRepository);
@@ -604,7 +598,13 @@ public class AudioManager : IAudioManager
         bool searchById = false)
     {
         var guild = _client.FindGuild(guildId);
-        if (!guild.Members.TryGetValue(memberId, out var member))
+        DiscordMember member;
+        try
+        {
+            // Asks Discord if the member is not in the cache, where offline members of large servers can be missing.
+            member = await guild.GetMemberAsync(memberId);
+        }
+        catch (DSharpPlus.Exceptions.NotFoundException)
         {
             Log.Warning("User {UserId} tried to play in {Guild} without being a member", memberId, guild);
             throw new UnauthorizedException("You need to be a member of this server to play audio in it.");

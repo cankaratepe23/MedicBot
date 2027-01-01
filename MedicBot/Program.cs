@@ -54,7 +54,7 @@ internal static class Program
         {
             options.AddPolicy("MedicBotPolicy", policyBuilder =>
             {
-                policyBuilder.WithOrigins("https://medicbot.comaristan.com").WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials();
+                policyBuilder.WithOrigins(Constants.WebUiOrigin).WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials();
                 
                 if (builder.Environment.IsDevelopment())
                 {
@@ -63,7 +63,7 @@ internal static class Program
             });
         });
         var webSocketOptions = new WebSocketOptions();
-        webSocketOptions.AllowedOrigins.Add("https://medicbot.comaristan.com");
+        webSocketOptions.AllowedOrigins.Add(Constants.WebUiOrigin);
         if (builder.Environment.IsDevelopment())
         {
             webSocketOptions.AllowedOrigins.Add("https://127.0.0.1:3000");

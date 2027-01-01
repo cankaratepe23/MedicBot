@@ -57,12 +57,18 @@ public class ImageManager : IImageManager
         {
             var httpClient = _httpClientFactory.CreateClient();
             Log.Information("Downloading file to {FilePath}", filePath);
-            await using var stream = await httpClient.GetStreamAsync(url);
             // File.Create truncates a leftover file with the same name. File.OpenWrite did not, so a shorter
             // download kept the old file's trailing bytes.
-            await using var fileStream = File.Create(filePath);
-            await stream.CopyToAsync(fileStream);
-            await fileStream.FlushAsync();
+            try
+            {
+                await using var fileStream = File.Create(filePath);
+                await httpClient.DownloadAsync(url, fileStream);
+            }
+            catch
+            {
+                File.Delete(filePath);
+                throw;
+            }
         }
 
         if (new FileInfo(filePath).Length > 500 * 1024
@@ -200,6 +206,6 @@ public class ImageManager : IImageManager
             "That image just joined the ranks of 'Gone but not forgotten... because I have no backup!'",
             "Deleted in 3... 2... 1! Don't worry; I didn't call NASA for this mission."
         };
-        return responses[new Random().Next(responses.Length)];
+        return responses[Random.Shared.Next(responses.Length)];
     }
 }
