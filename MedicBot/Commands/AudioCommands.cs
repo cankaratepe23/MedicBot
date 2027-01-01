@@ -241,14 +241,18 @@ public class AudioCommands : BaseCommandModule
             await ctx.RespondAsync($"Which tag should I add to audio `{foundTrack.Name}`?"
                                     + $"\nThis track currently has {(foundTrack.Tags.Count == 0 ? "no tags." : $"the following tags: `{string.Join(", ", foundTrack.Tags)}`")}"
                                     + $"\nReply 'X' to cancel.`");
-            var reply = await ctx.Message.GetNextMessageAsync(m =>
-            {
-                return m.Content.ToLower() != "x";
-            });
+            var reply = await ctx.Message.GetNextMessageAsync(_ => true);
 
             if (!reply.TimedOut)
             {
                 var replyContent = reply.Result.Content.Trim().ToLower();
+                if (replyContent == "x")
+                {
+                    // Used to be ignored, which made the user's next message the tag.
+                    await reply.Result.RespondAsync("Cancelled, no tag added.");
+                    return;
+                }
+
                 _audioManager.AddTag(foundTrack, replyContent);
                 await reply.Result.RespondAsync("Added tag " + replyContent + " to " + foundTrack.Name);
             }

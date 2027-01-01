@@ -34,7 +34,7 @@ public class AudioRepository : IAudioRepository
         return _collection.Find(a => a.Name == name).FirstOrDefault();
     }
 
-    private async Task<List<AudioTrack>> FindManyAtlas(string searchTerm, long limit)
+    private async Task<List<AudioTrack>> FindManyAtlas(string searchTerm, long limit, bool getNonGlobals)
     {
         var results = await _collection.Aggregate()
             .Search(
@@ -58,11 +58,12 @@ public class AudioRepository : IAudioRepository
                         searchTerm,
                         new SearchFuzzyOptions {MaxEdits = 1}))
             )
+            .Match(GlobalFilter(getNonGlobals))
             .Limit(limit).ToListAsync();
         return results;
     }
 
-    private async Task<List<AudioTrack>> FindManyWithTagAtlas(string searchTerm, string tag, long limit)
+    private async Task<List<AudioTrack>> FindManyWithTagAtlas(string searchTerm, string tag, long limit, bool getNonGlobals)
     {
         var results = await _collection.Aggregate()
             .Search(
@@ -78,6 +79,7 @@ public class AudioRepository : IAudioRepository
                         new SearchFuzzyOptions {MaxEdits = 1}))
             )
             .Match(t => t.Tags.Contains(tag))
+            .Match(GlobalFilter(getNonGlobals))
             .Limit(limit).ToListAsync();
         return results;
     }
@@ -92,14 +94,14 @@ public class AudioRepository : IAudioRepository
         return _collection.Find(t => t.Name.Contains(searchTerm) && t.Tags.Contains(tag)).ToEnumerable();
     }
 
-    public Task<List<AudioTrack>> FindMany(string searchQuery, long limit, string? tag = null)
+    public Task<List<AudioTrack>> FindMany(string searchQuery, long limit, string? tag = null, bool getNonGlobals = false)
     {
         if (string.IsNullOrWhiteSpace(tag))
         {
-            return FindManyAtlas(searchQuery, limit);
+            return FindManyAtlas(searchQuery, limit, getNonGlobals);
         }
 
-        return FindManyWithTagAtlas(searchQuery, tag, limit);
+        return FindManyWithTagAtlas(searchQuery, tag, limit, getNonGlobals);
     }
 
     public IEnumerable<AudioTrack> All(string? tag = null)
@@ -164,8 +166,20 @@ public class AudioRepository : IAudioRepository
         _collection.DeleteOne(t => t.Id == id);
     }
 
+    /// <summary>
+    ///     Applied before the limit. Filtering afterwards dropped the single best match of a search and reported
+    ///     "not found", although the next match was allowed.
+    /// </summary>
+    private static FilterDefinition<AudioTrack> GlobalFilter(bool getNonGlobals)
+    {
+        return getNonGlobals ? FilterDefinition<AudioTrack>.Empty : Builders<AudioTrack>.Filter.Eq(t => t.IsGlobal, true);
+    }
+
     private IQueryable<AudioTrack> GetTracksQueryable(bool includeNonGlobals)
     {
-        return _collection.AsQueryable().Where(t => includeNonGlobals || t.IsGlobal);
+        // The condition stays outside the query: the MongoDB driver cannot translate "true || t.IsGlobal", so random
+        // plays used to fail.
+        var tracks = _collection.AsQueryable();
+        return includeNonGlobals ? tracks : tracks.Where(t => t.IsGlobal);
     }
 }

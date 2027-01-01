@@ -24,7 +24,7 @@ public class SettingsRepository : ISettingsRepository
         InitDefault(Constants.PriceDecreasePerMinute, 1);
         InitDefault(Constants.PriceMaximum, 100);
         InitDefault(Constants.RandomTimeout, -1);
-        InitDefault(Constants.SillyZonkaWonka, false);
+        InitDefault(Constants.SillyZonkaWonka, "");
     }
 
     public BotSetting? Get(string key, bool includeHidden = false)

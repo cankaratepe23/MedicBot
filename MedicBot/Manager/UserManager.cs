@@ -73,7 +73,9 @@ public class UserManager : IUserManager
     public void Mute(DiscordMember member, int minutes)
     {
         var userMute = _userMuteRepository.Get(member.Id);
-        if (userMute == null)
+        // A mute that has ended stays in the database until the user tries to play again. Extending it could give an end
+        // time that has already passed, so start from now instead.
+        if (userMute == null || userMute.EndDateTime < DateTime.UtcNow)
         {
             _userMuteRepository.SetAsync(member.Id, DateTime.UtcNow.AddMinutes(minutes));
         }
@@ -103,7 +105,8 @@ public class UserManager : IUserManager
 
     private bool IsSillyZonkaWonka(DiscordUser user)
     {
-        var sillyZonkaWonkaValue = _settingsRepository.GetValue<string>(Constants.SillyZonkaWonka);
+        // Databases created before the default became "" hold false here, which a cast to string does not survive.
+        var sillyZonkaWonkaValue = _settingsRepository.Get(Constants.SillyZonkaWonka, true)?.Value as string;
         if (string.IsNullOrWhiteSpace(sillyZonkaWonkaValue))
         {
             return false;

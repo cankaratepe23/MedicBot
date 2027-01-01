@@ -114,18 +114,23 @@ public class AudioManager : IAudioManager
             {
                 var newAudioFileName = Path.GetFileName(file);
                 var newAudioName = Path.GetFileNameWithoutExtension(newAudioFileName);
-                Log.Information("Adding {AudioTrackName}", newAudioName);
-                var newFilePath = string.Join('/', _audioTracksPath, newAudioFileName);
-                File.Move(file, newFilePath);
-                if (_audioRepository.NameExists(audioName))
+                // Checked before the move, so that the file of an existing track is never replaced.
+                if (_audioRepository.NameExists(newAudioName))
                 {
                     Log.Warning("An AudioTrack with the name {AudioName} already exists", newAudioName);
                     Log.Warning("Skipping adding track with name {AudioName}", newAudioName);
                     continue;
                 }
 
+                Log.Information("Adding {AudioTrackName}", newAudioName);
+                var newFilePath = string.Join('/', _audioTracksPath, newAudioFileName);
+                File.Move(file, newFilePath, true);
                 _audioRepository.Add(new AudioTrack(newAudioName, newFilePath, userId));
             }
+
+            // Otherwise a later archive with the same name would add these files again.
+            Directory.Delete(filesDirectory, true);
+            File.Delete(filePath);
         }
         else
         {
@@ -205,7 +210,7 @@ public class AudioManager : IAudioManager
             return _audioRepository.FindAllByName(searchQuery.Trim('"'), tag).Where(t => canGetNonGlobals || t.IsGlobal );
         }
 
-        return (await _audioRepository.FindMany(searchQuery, limit, tag)).Where(t => canGetNonGlobals || t.IsGlobal );
+        return await _audioRepository.FindMany(searchQuery, limit, tag, canGetNonGlobals);
     }
 
     public AudioTrack? FindById(string id)
@@ -270,11 +275,16 @@ public class AudioManager : IAudioManager
         return recents;
     }
 
-    private async Task<LavalinkPlayer> GetLavalinkConnection(DiscordGuild guild)
+    /// <summary>Returns the player of the guild, or null when the bot is not in a voice channel there.</summary>
+    private async Task<LavalinkPlayer?> GetExistingLavalinkConnection(DiscordGuild guild)
     {
         var result = await _audioService.Players.RetrieveAsync(guild.Id, null, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()));
-        
-        var connection = result.Player;
+        return result.Player;
+    }
+
+    private async Task<LavalinkPlayer> GetLavalinkConnection(DiscordGuild guild)
+    {
+        var connection = await GetExistingLavalinkConnection(guild);
 
         if (connection == null)
         {
@@ -423,7 +433,8 @@ public class AudioManager : IAudioManager
 
     public async Task LeaveAsync(DiscordGuild guild)
     {
-        var connection = await GetLavalinkConnection(guild);
+        // Not GetLavalinkConnection: that one joins a channel first, only to leave it again.
+        var connection = await GetExistingLavalinkConnection(guild);
         if (connection == null)
         {
             Log.Warning(Constants.NotConnectedToVoiceLog);
@@ -540,7 +551,12 @@ public class AudioManager : IAudioManager
         bool searchById = false)
     {
         var guild = _client.FindGuild(guildId);
-        var member = guild.Members[memberId];
+        if (!guild.Members.TryGetValue(memberId, out var member))
+        {
+            Log.Warning("User {UserId} tried to play in {Guild} without being a member", memberId, guild);
+            throw new UnauthorizedException("You need to be a member of this server to play audio in it.");
+        }
+
         return await PlayAsync(audioNameOrId, guild, member, searchById: searchById);
     }
 
