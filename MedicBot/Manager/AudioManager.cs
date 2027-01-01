@@ -479,7 +479,8 @@ public class AudioManager : IAudioManager
             channel = alternateChannel;
         }
 
-        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Join });
+        // Move, not Join: with Join, a bot that is already in another channel stays there and reports success.
+        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Move });
         var connection = result.Player;
         if (connection == null)
         {
@@ -515,6 +516,14 @@ public class AudioManager : IAudioManager
         {
             Log.Warning("JoinGuildIdAsync() couldn't find the most crowded channel in {Guild}", guild);
             throw new ChannelNotFoundException($"Couldn't find the most crowded channel in {guild}");
+        }
+
+        // Nobody named a channel, so stay if the bot is already in one that is just as busy.
+        var current = guild.Channels.Values.FirstOrDefault(c =>
+            c.Type == DiscordChannelType.Voice && c.Users.Any(u => u.Id == _client.CurrentUser.Id));
+        if (current is not null && current.GetNonBotUsers().Count() >= mostCrowdedVoiceChannel.GetNonBotUsers().Count())
+        {
+            mostCrowdedVoiceChannel = current;
         }
 
         await JoinAsync(mostCrowdedVoiceChannel);

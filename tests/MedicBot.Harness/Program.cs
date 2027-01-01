@@ -4,6 +4,11 @@ using MedicBot.Harness;
 
 // Usage: dotnet run --project tests/MedicBot.Harness [-- [--filter text] [--keep-db] [--no-build] [--log]]
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+if (args is [FakeListener.Argument, var harnessUrl])
+{
+    return await FakeListener.RunAsync(new Uri(harnessUrl));
+}
+
 string? filter = null;
 bool keepDatabase = false, build = true, showLog = false;
 for (var i = 0; i < args.Length; i++)

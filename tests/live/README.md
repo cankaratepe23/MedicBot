@@ -16,3 +16,6 @@ Run only in a test channel, and keep the number of messages small: this uses a r
 
 To test the first sound after joining, send `*leave` before step 3. Reloading a page removes the scripts.
 Packet loss on the way to this PC makes sounds look a little longer or shorter, so repeat a test before you trust a small difference.
+
+Leave the voice channel with `document.querySelector('button[aria-label="Disconnect"]').click()` in the Discord tab, and
+never by clicking at a position: the list moves, and the next click joins another channel.

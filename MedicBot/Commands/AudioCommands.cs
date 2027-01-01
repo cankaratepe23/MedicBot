@@ -50,7 +50,10 @@ public class AudioCommands : BaseCommandModule
         catch (Exception e)
         {
             await ctx.RespondAsync(e.Message);
+            return;
         }
+
+        await ctx.Message.RespondThumbsUpAsync();
     }
 
     [Command("leave")]

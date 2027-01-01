@@ -51,7 +51,8 @@ public sealed class FakeDiscord
 {
     public static readonly FakeUser Bot = new(900000000000000001, "MedicBot", true);
 
-    private const string Everything = "9007199254740991";
+    // Everything except Administrator and Manage Server. The owner of a server can do those anyway.
+    private static readonly string MemberPermissions = (9007199254740991 & ~0x8L & ~0x20L).ToString();
     private static readonly string Joined = DateTimeOffset.UnixEpoch.AddYears(50).ToString("o");
 
     private readonly List<BotAction> _actions = [];
@@ -479,7 +480,7 @@ public sealed class FakeDiscord
         ["guild_scheduled_events"] = new JsonArray(),
         ["roles"] = new JsonArray(new JsonObject
         {
-            ["id"] = guild.Id.ToString(), ["name"] = "@everyone", ["permissions"] = Everything, ["color"] = 0, ["hoist"] = false,
+            ["id"] = guild.Id.ToString(), ["name"] = "@everyone", ["permissions"] = MemberPermissions, ["color"] = 0, ["hoist"] = false,
             ["position"] = 0, ["managed"] = false, ["mentionable"] = false, ["flags"] = 0
         }),
         ["channels"] = new JsonArray(guild.Channels.Keys.Select(id => (JsonNode)ChannelJson(id, guild)).ToArray()),

@@ -16,6 +16,7 @@ using MedicBot.Manager;
 using MedicBot.Options;
 using MedicBot.Repository;
 using MedicBot.Utils;
+using MedicBot.Voice;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -81,6 +82,7 @@ internal static class Program
         // Bind options from configuration (user secrets, environment variables, appsettings)
         builder.Services.Configure<DiscordOptions>(builder.Configuration.GetSection(DiscordOptions.SectionName));
         builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
+        builder.Services.Configure<ListeningOptions>(builder.Configuration.GetSection(ListeningOptions.SectionName));
 
         var discordOptions = builder.Configuration.GetSection(DiscordOptions.SectionName).Get<DiscordOptions>();
         if (string.IsNullOrEmpty(discordOptions?.Token))
@@ -224,6 +226,7 @@ internal static class Program
         builder.Services.AddSingleton<IAudioRepository, AudioRepository>();
         builder.Services.AddSingleton<IAudioPlaybackLogRepository, AudioPlaybackLogRepository>();
         builder.Services.AddSingleton<IImageRepository, ImageRepository>();
+        builder.Services.AddSingleton<IListeningRepository, ListeningRepository>();
         builder.Services.AddSingleton<IRefreshTokenRepository, RefreshTokenRepository>();
         builder.Services.AddSingleton<IUserFavoritesRepository, UserFavoritesRepository>();
         builder.Services.AddSingleton<IUserMuteRepository, UserMuteRepository>();
@@ -286,6 +289,7 @@ internal static class Program
             commands.RegisterCommands<SettingsCommands>();
             commands.RegisterCommands<ImportExportCommands>();
             commands.RegisterCommands<MiscCommands>();
+            commands.RegisterCommands<ListenCommands>();
             commands.RegisterConverter(new StringLowercaseConverter());
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
@@ -315,6 +319,10 @@ internal static class Program
             config.BaseAddress = new Uri(Constants.LavalinkHttp);
             config.WebSocketUri = new Uri(Constants.LavalinkWebSocket);
         });
+
+        // After Lavalink, so it stops before it.
+        builder.Services.AddSingleton<VoiceTriggerService>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<VoiceTriggerService>());
 
         #endregion
 
