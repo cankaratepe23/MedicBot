@@ -352,13 +352,15 @@ public class AudioManager : IAudioManager
 
     /// <summary>
     ///     The first sound after a fresh join used to be silent: Lavalink accepts the track before its voice connection
-    ///     (including the DAVE handshake) is up. Wait until Lavalink reports the player as connected, or for at most
-    ///     the <c>join_play_wait_ms</c> setting (default 2000 ms; 0 or less turns the wait off).
+    ///     is up. Wait until Lavalink reports the player as connected, or for at most the <c>join_play_wait_ms</c>
+    ///     setting (default 2000 ms; 0 or less turns both waits off).
+    ///     Connected is still too early: the listeners first need to agree on new encryption keys (DAVE) with the bot.
+    ///     Measured on Discord, a track started right away lost its first 400 ms, so wait a little longer
+    ///     (<c>join_play_settle_ms</c>, default 700 ms).
     /// </summary>
     private async Task WaitForVoiceConnectionAsync(LavalinkPlayer player)
     {
-        var configuredWait = _settingsRepository.Get(Constants.JoinPlayWaitMs, true)?.Value;
-        var maxWaitMs = configuredWait is null ? 2000 : Convert.ToInt32(configuredWait);
+        var maxWaitMs = GetMilliseconds(Constants.JoinPlayWaitMs, 2000);
         if (maxWaitMs <= 0)
         {
             return;
@@ -373,6 +375,14 @@ public class AudioManager : IAudioManager
         // Logged either way, to tune join_play_wait_ms: Lavalink only refreshes IsConnected with its player updates.
         Log.Information("After joining, Lavalink reported the voice connection as {State} after {Ms} ms (max wait {MaxWaitMs} ms)",
             player.ConnectionState.IsConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
+
+        await Task.Delay(Math.Max(0, GetMilliseconds(Constants.JoinPlaySettleMs, 700)));
+    }
+
+    private int GetMilliseconds(string settingKey, int defaultValue)
+    {
+        var value = _settingsRepository.Get(settingKey, true)?.Value;
+        return value is null ? defaultValue : Convert.ToInt32(value);
     }
 
     private bool CanGetNonGlobals(ulong? userId, DiscordGuild? guild = null)

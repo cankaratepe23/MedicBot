@@ -52,11 +52,12 @@ public static class Constants
     public const string SillyZonkaWonka = "silly_zonka_wonka";
     public const string GlobalTesters = "global_testers";
     public const string JoinPlayWaitMs = "join_play_wait_ms";
+    public const string JoinPlaySettleMs = "join_play_settle_ms";
 
     public static readonly HashSet<string> ObservedSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints};
 
     public static readonly HashSet<string>
-        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs};
+        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs, JoinPlaySettleMs};
 
     public static readonly HashSet<string> HiddenSettingsKeys = new() {SillyZonkaWonka};
 

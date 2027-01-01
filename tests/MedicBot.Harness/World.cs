@@ -161,6 +161,8 @@ public sealed class World : IAsyncDisposable
             await InsertTrackAsync(track.Name, track.Aliases, track.Tags, track.Global);
         }
 
+        // Keeps the run short. The scenario about the first sound turns it back on.
+        await Database.Settings.InsertOneAsync(new BsonDocument { { "Key", "join_play_settle_ms" }, { "Value", 0 } });
         await Task.WhenAll(SeedTracks.Select(t => TestDatabase.UntilSearchableAsync(Database.Tracks, t.Name)));
     }
 
