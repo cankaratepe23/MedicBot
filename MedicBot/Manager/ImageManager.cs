@@ -57,17 +57,20 @@ public class ImageManager : IImageManager
         {
             var httpClient = _httpClientFactory.CreateClient();
             Log.Information("Downloading file to {FilePath}", filePath);
-            // File.Create truncates a leftover file with the same name. File.OpenWrite did not, so a shorter
-            // download kept the old file's trailing bytes.
+            // Under another name first, so a failed download changes nothing that already exists.
+            var downloadPath = $"{filePath}.{Guid.NewGuid():N}.download";
             try
             {
-                await using var fileStream = File.Create(filePath);
-                await httpClient.DownloadAsync(url, fileStream);
+                await using (var fileStream = File.Create(downloadPath))
+                {
+                    await httpClient.DownloadAsync(url, fileStream);
+                }
+
+                File.Move(downloadPath, filePath, true);
             }
-            catch
+            finally
             {
-                File.Delete(filePath);
-                throw;
+                File.Delete(downloadPath);
             }
         }
 

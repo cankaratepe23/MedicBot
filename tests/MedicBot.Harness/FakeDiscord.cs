@@ -72,6 +72,9 @@ public sealed class FakeDiscord
 
     public int Identifies { get; private set; }
     public int Resumes { get; private set; }
+
+    /// <summary>Refuses the next attempt to continue a dropped session, as Discord does after a long gap.</summary>
+    public bool RefuseNextResume { get; set; }
     public bool IsConnected => _gateway?.State == WebSocketState.Open;
 
     private ulong NewId() => (ulong)Interlocked.Increment(ref _nextId);
@@ -325,6 +328,13 @@ public sealed class FakeDiscord
                         await HandleBotVoiceStateAsync(data!, onBotVoiceReady);
                         break;
                     case 6:
+                        if (RefuseNextResume)
+                        {
+                            RefuseNextResume = false;
+                            await SendAsync(socket, new JsonObject { ["op"] = 9, ["d"] = false });
+                            break;
+                        }
+
                         Resumes++;
                         await DispatchAsync("RESUMED", new JsonObject());
                         break;

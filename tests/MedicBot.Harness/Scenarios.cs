@@ -293,6 +293,18 @@ public static class Scenarios
                 await DeleteImageAsync(w, name);
             }
         }),
+        ("images: a failed download leaves the files alone", async w =>
+        {
+            // The file exists, but no image uses it.
+            var path = w.InBotFolder("img/eski.png");
+            File.WriteAllText(path, "old");
+            var filesBefore = Directory.GetFiles(w.InBotFolder("img")).Order().ToArray();
+            await w.ExpectTextAsync(w.Alice, "*image add eski", "too large", new FakeAttachment("a.png", Samples.Png(10), 300L * 1024 * 1024));
+            Check.Equal("old", File.ReadAllText(path), "Content of the existing file");
+            Check.That(Directory.GetFiles(w.InBotFolder("img")).Order().SequenceEqual(filesBefore), "A partial file was left behind.");
+            await w.ExpectThumbsUpAsync(w.Alice, "*image add eski", new FakeAttachment("a.png", Samples.Png(10)));
+            await DeleteImageAsync(w, "eski");
+        }),
         ("images: send without a name picks a random one", async w =>
         {
             for (var i = 0; i < 4; i++)
@@ -552,6 +564,24 @@ public static class Scenarios
             await Task.Delay(300);
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
             await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+        }),
+        ("connection: people who left during a long gap stop earning points", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await w.SettleAsync();
+            var identifies = w.Discord.Identifies;
+            w.Discord.RefuseNextResume = true;
+            w.Discord.DropConnection();
+            w.Home.VoiceChannelOfUser.TryRemove(w.Alice.Id, out _);
+            w.Home.VoiceChannelOfUser.TryRemove(w.Bob.Id, out _);
+            await Wait.UntilAsync("the bot to start a new session", () => w.Discord.Identifies > identifies && w.Discord.IsConnected, 20);
+            await Task.Delay(1000);
+            await w.GetJsonAsync("/User/@me/Balance", w.Alice);
+            var before = await w.PointsAsync(w.Alice);
+            await Task.Delay(2200);
+            await w.GetJsonAsync("/User/@me/Balance", w.Alice);
+            Check.Equal(before, await w.PointsAsync(w.Alice), "Points of someone who left while the bot was not connected");
         }),
         ("connection: starts although Discord fails at first, and stops cleanly without Lavalink", async w =>
         {
