@@ -29,7 +29,7 @@ docker pull mongodb/mongodb-atlas-local:8.0.28
 | Bot | The real build, unmodified, as its own process in an empty temporary folder with made-up secrets |
 | MongoDB and search | Real, in a local container. Each run uses a new database and deletes it afterwards |
 | Discord REST API, gateway and CDN | `FakeDiscord.cs` |
-| Lavalink | `FakeLavalink.cs`. It records which file the bot started, and whether the voice connection was up by then |
+| Lavalink | `FakeLavalink.cs`. It records which file the bot started, with which filters, and whether the voice connection was up by then |
 | Dictionaries and prayer times | `FakeWebServices.cs` |
 | Clock | Real, but a scenario can set it with `World.SetClock`, for features that use `TimeProvider` |
 

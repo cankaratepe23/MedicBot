@@ -93,14 +93,20 @@ public class AudioController : ControllerBase
     [RefuseOtherSites]
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> Play(ulong guildId, [FromQuery] string audioNameOrId,
-        [FromQuery] bool searchById = false)
+        [FromQuery] bool searchById = false, [FromQuery] string? effect = null)
     {
+        var soundEffect = string.IsNullOrWhiteSpace(effect) ? null : SoundEffect.Find(effect);
+        if (soundEffect is null && !string.IsNullOrWhiteSpace(effect))
+        {
+            return BadRequest($"Unknown effect. Use one of these: {string.Join(", ", SoundEffect.All.Select(e => e.Name))}.");
+        }
+
         var userId = User.GetUserId();
         int priceUsed = -1;
         Log.Debug("User's ID is: {UserId}", userId);
         try
         {
-            priceUsed = await _audioManager.PlayAsync(audioNameOrId, guildId, userId, searchById);
+            priceUsed = await _audioManager.PlayAsync(audioNameOrId, guildId, userId, searchById, soundEffect);
         }
         catch (AudioTrackNotFoundException e)
         {

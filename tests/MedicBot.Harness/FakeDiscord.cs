@@ -76,6 +76,10 @@ public sealed class FakeDiscord
 
     /// <summary>Refuses the next attempt to continue a dropped session, as Discord does after a long gap.</summary>
     public bool RefuseNextResume { get; set; }
+
+    /// <summary>How long Discord takes to put the bot into a voice channel.</summary>
+    public TimeSpan BotJoinDelay { get; set; }
+
     public bool IsConnected => _gateway?.State == WebSocketState.Open;
 
     private ulong NewId() => (ulong)Interlocked.Increment(ref _nextId);
@@ -138,6 +142,20 @@ public sealed class FakeDiscord
 
         await DispatchAsync("VOICE_STATE_UPDATE", VoiceStateJson(user, guild, channelId, true));
     }
+
+    /// <summary>Mutes or unmutes the own microphone. Discord sends the same event as for joining.</summary>
+    public async Task SetMicrophoneAsync(FakeUser user, FakeGuild guild, bool isMuted)
+    {
+        var state = VoiceStateJson(user, guild, guild.VoiceChannelOfUser[user.Id], true);
+        state["self_mute"] = isMuted;
+        await DispatchAsync("VOICE_STATE_UPDATE", state);
+    }
+
+    /// <summary>A server goes down, as in an outage at Discord. The connection of the bot stays.</summary>
+    public Task TakeDownAsync(FakeGuild guild) =>
+        DispatchAsync("GUILD_DELETE", new JsonObject { ["id"] = guild.Id.ToString(), ["unavailable"] = true });
+
+    public Task BringBackAsync(FakeGuild guild) => DispatchAsync("GUILD_CREATE", GuildJson(guild));
 
     /// <summary>Drops the gateway connection without a goodbye, as a network failure does.</summary>
     public void DropConnection() => _gateway?.Abort();
@@ -395,6 +413,7 @@ public sealed class FakeDiscord
     {
         var guild = Guilds.First(g => g.Id.ToString() == data["guild_id"]!.ToString());
         var channel = data["channel_id"]?.ToString();
+        await Task.Delay(BotJoinDelay);
         await MoveAsync(Bot, guild, channel is null ? null : ulong.Parse(channel));
         if (channel is not null)
         {

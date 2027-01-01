@@ -6,7 +6,7 @@ using MongoDB.Driver;
 namespace MedicBot.Harness;
 
 /// <summary>What the bot must do, written as what people do and see.</summary>
-public static class Scenarios
+public static partial class Scenarios
 {
     public static readonly (string Name, Func<World, Task> Run)[] All =
     [
@@ -783,7 +783,9 @@ public static class Scenarios
             await w.Discord.MoveAsync(w.Alice, w.Home, null);
             await w.SettleAsync();
             Check.That(await w.PointsAsync(w.Alice) >= 1, "Alice was in voice when the bot started, but earned nothing.");
-        })
+        }),
+
+        ..Extras
     ];
 
     private static async Task PlaysAsync(World w, FakeUser user, string command, string expected)

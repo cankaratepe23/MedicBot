@@ -228,11 +228,12 @@ public sealed class World : IAsyncDisposable
         _logMark = Bot.Log.Length;
     }
 
-    /// <summary>A play charges points and writes its log entry after the sound starts. Waits until that is done.</summary>
+    /// <summary>A play charges points and writes its log entry after the sound starts. Waits until that is done. Intros and links do neither.</summary>
     public Task PlaysLoggedAsync()
     {
         return Wait.UntilAsync("all plays to be logged", TimeSpan.FromSeconds(5), async () =>
-            await Database.PlaybackLogs.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty) == Lavalink.Started.Count);
+            await Database.PlaybackLogs.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty) ==
+            Lavalink.Started.Count(s => !s.File.StartsWith("https:")) - Regex.Count(FullLog, "Played the intro"));
     }
 
     /// <summary>

@@ -246,6 +246,7 @@ internal static class Program
         builder.Services.AddSingleton<IAudioRepository, AudioRepository>();
         builder.Services.AddSingleton<IAudioPlaybackLogRepository, AudioPlaybackLogRepository>();
         builder.Services.AddSingleton<IImageRepository, ImageRepository>();
+        builder.Services.AddSingleton<IIntroRepository, IntroRepository>();
         builder.Services.AddSingleton<IListeningRepository, ListeningRepository>();
         builder.Services.AddSingleton<IRefreshTokenRepository, RefreshTokenRepository>();
         builder.Services.AddSingleton<IShareRepository, ShareRepository>();
@@ -327,6 +328,8 @@ internal static class Program
             commands.RegisterCommands<DictionaryCommands>();
             commands.RegisterCommands<IftarCommands>();
             commands.RegisterCommands<TriggerCommands>();
+            commands.RegisterCommands<EffectCommands>();
+            commands.RegisterCommands<IntroCommands>();
             commands.RegisterConverter(new StringLowercaseConverter());
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
@@ -341,6 +344,8 @@ internal static class Program
         });
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<ChatMessageHandler>());
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<IntroHandler>(ServiceLifetime.Singleton));
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<GuildOutageHandler>());
 
         // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
         builder.Services.AddHostedService<DiscordBotService>();
@@ -361,6 +366,7 @@ internal static class Program
         // After Lavalink, so it stops before it.
         builder.Services.AddSingleton<VoiceTriggerService>();
         builder.Services.AddHostedService(services => services.GetRequiredService<VoiceTriggerService>());
+        builder.Services.AddHostedService<AloneWatcher>();
 
         #endregion
 

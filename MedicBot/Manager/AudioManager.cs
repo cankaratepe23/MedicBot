@@ -280,13 +280,13 @@ public partial class AudioManager : IAudioManager
     }
 
     /// <summary>Returns the player of the guild, or null when the bot is not in a voice channel there.</summary>
-    private async Task<LavalinkPlayer?> GetExistingLavalinkConnection(DiscordGuild guild)
+    private async Task<SoundPlayer?> GetExistingLavalinkConnection(DiscordGuild guild)
     {
-        var result = await _audioService.Players.RetrieveAsync(guild.Id, null, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()));
+        var result = await _audioService.Players.RetrieveAsync(guild.Id, null, SoundPlayer.Factory, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()));
         return result.Player;
     }
 
-    private async Task<LavalinkPlayer> GetLavalinkConnection(DiscordGuild guild)
+    private async Task<SoundPlayer> GetLavalinkConnection(DiscordGuild guild)
     {
         var connection = await GetExistingLavalinkConnection(guild);
 
@@ -417,7 +417,7 @@ public partial class AudioManager : IAudioManager
 
     #region Join
 
-    public async Task<LavalinkPlayer> JoinAsync(DiscordChannel channel)
+    public async Task<SoundPlayer> JoinAsync(DiscordChannel channel)
     {
         if (channel.Type != DiscordChannelType.Voice)
         {
@@ -433,8 +433,9 @@ public partial class AudioManager : IAudioManager
             channel = alternateChannel;
         }
 
+        using var joining = BeginJoin(channel.Guild.Id);
         // Move, not Join: with Join, a bot that is already in another channel stays there and reports success.
-        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Move });
+        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, SoundPlayer.Factory, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Move });
         var connection = result.Player;
         if (connection == null)
         {
@@ -494,6 +495,14 @@ public partial class AudioManager : IAudioManager
     {
         // Not GetLavalinkConnection: that one joins a channel first, only to leave it again.
         var connection = await GetExistingLavalinkConnection(guild);
+        if (connection == null && guild.VoiceStates.ContainsKey(_client.CurrentUser.Id))
+        {
+            // Without Lavalink the bot gets into the channel, but there is no player.
+            await _audioService.DiscordClient.SendVoiceUpdateAsync(guild.Id, null);
+            Log.Information("Voice disconnected from {Guild} without a player", guild);
+            return;
+        }
+
         if (connection == null)
         {
             Log.Warning(Constants.NotConnectedToVoiceLog);
@@ -515,7 +524,8 @@ public partial class AudioManager : IAudioManager
 
     #region Play
 
-    public async Task<int> PlayAsync(AudioTrack audioTrack, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null)
+    public async Task<int> PlayAsync(AudioTrack audioTrack, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null,
+        SoundEffect? effect = null)
     {        
         if (!_userManager.CanPlayAudio(member, audioTrack, out var reason))
         {
@@ -539,7 +549,7 @@ public partial class AudioManager : IAudioManager
         {
         }
 
-        await connection.PlayFileAsync(new FileInfo(audioTrack.Path));
+        await connection.PlayFileAsync(new FileInfo(audioTrack.Path), effect);
         var audioPrice = audioTrack.CalculateAndSetPrice(_settingsRepository);
         _audioRepository.UpdatePrice(audioTrack);
         _userManager.DeductPoints(member, audioPrice);
@@ -555,7 +565,7 @@ public partial class AudioManager : IAudioManager
         return audioPrice;
     }
 
-    public async Task PlayAsync(Uri audioUrl, DiscordGuild guild, DiscordMember member)
+    public async Task PlayAsync(Uri audioUrl, DiscordGuild guild, DiscordMember member, SoundEffect? effect = null)
     {
         if (_userManager.IsMuted(member))
         {
@@ -573,17 +583,17 @@ public partial class AudioManager : IAudioManager
             throw new LavalinkLoadFailedException(audioUrl.ToString());
         }
 
-        await connection.PlayAsync(result);
+        await connection.PlayAsync(new TrackReference(result), effect);
     }
 
     public async Task<int> PlayAsync(string audioName, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null,
-        bool searchById = false)
+        bool searchById = false, SoundEffect? effect = null)
     {
         if (Uri.TryCreate(audioName, UriKind.Absolute, out var uriResult))
         {
             if (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps)
             {
-                await PlayAsync(uriResult, guild, member);
+                await PlayAsync(uriResult, guild, member, effect);
                 return -1;
             }
         }
@@ -598,15 +608,15 @@ public partial class AudioManager : IAudioManager
                 $"No track was found with {(searchById ? "ID" : "name")}: {audioName}");
         }
 
-        return await PlayAsync(audioTrack, guild, member, ctx);
+        return await PlayAsync(audioTrack, guild, member, ctx, effect);
     }
 
     public async Task<int> PlayAsync(string audioNameOrId, ulong guildId, ulong memberId,
-        bool searchById = false)
+        bool searchById = false, SoundEffect? effect = null)
     {
         var guild = _client.FindGuild(guildId);
         var member = await GetMemberAsync(guild, memberId);
-        return await PlayAsync(audioNameOrId, guild, member, searchById: searchById);
+        return await PlayAsync(audioNameOrId, guild, member, searchById: searchById, effect: effect);
     }
 
     private static async Task<DiscordMember> GetMemberAsync(DiscordGuild guild, ulong memberId)
