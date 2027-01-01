@@ -44,6 +44,11 @@ public sealed class FakeLavalink
     /// <summary>Refuses connections, as if Lavalink were not running.</summary>
     public bool IsDown { get; set; }
 
+    /// <summary>Answers every change of a player with an error.</summary>
+    public bool RefusesUpdates { get; set; }
+
+    public bool HasPlayer(ulong guildId) => _players.ContainsKey(guildId.ToString());
+
     public ConcurrentQueue<string> UnknownCalls { get; } = new();
     public bool IsConnected => _socket?.State == WebSocketState.Open;
 
@@ -100,6 +105,10 @@ public sealed class FakeLavalink
                 return Json(new JsonArray(_players.Select(p => (JsonNode)PlayerJson(p.Key, p.Value)).ToArray()));
             case ("GET", ["sessions", SessionId, "players", var guildId]) when _players.TryGetValue(guildId, out var player):
                 return Json(PlayerJson(guildId, player));
+            case ("GET", ["sessions", SessionId, "players", _]):
+                return Results.NotFound();
+            case ("PATCH", ["sessions", SessionId, "players", _]) when RefusesUpdates:
+                return Results.StatusCode(500);
             case ("PATCH", ["sessions", SessionId, "players", var guildId]):
                 return await UpdatePlayerAsync(guildId, (await JsonNode.ParseAsync(request.Body))!);
             case ("DELETE", ["sessions", SessionId, "players", var guildId]):

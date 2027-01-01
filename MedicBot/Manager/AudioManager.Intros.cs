@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using DSharpPlus.Entities;
 using Lavalink4NET.Players;
+using Lavalink4NET.Rest.Entities;
 using Lavalink4NET.Rest.Entities.Tracks;
 using MedicBot.Model;
 using MedicBot.Utils;
@@ -19,8 +20,9 @@ public partial class AudioManager
         try
         {
             // Passthrough: the default refuses a Windows path, because of its colon.
+            // Bypass: the cache goes by path, and a track that was added again has the same path.
             var loaded = await _audioService.Tracks.LoadTrackAsync(new FileInfo(track.Path).FullName,
-                new TrackLoadOptions(TrackSearchMode.None, StrictSearchBehavior.Passthrough));
+                new TrackLoadOptions(TrackSearchMode.None, StrictSearchBehavior.Passthrough, CacheMode.Bypass));
             return loaded is null || loaded.IsLiveStream || loaded.Duration == TimeSpan.MaxValue ? null : loaded.Duration;
         }
         catch (Exception e)

@@ -307,6 +307,7 @@ internal static class Program
         });
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<IntroHandler>(ServiceLifetime.Singleton));
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<GuildOutageHandler>());
 
         // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
         builder.Services.AddHostedService<DiscordBotService>();

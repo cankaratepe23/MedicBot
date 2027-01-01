@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -81,6 +82,59 @@ public static partial class Scenarios
                 await BotIsInAsync(w, null);
             });
         }),
+        ("extras: leaves when people left during an outage of the server", async w =>
+        {
+            await WithSettingAsync(w, "leave_when_alone_seconds", 1, async () =>
+            {
+                await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+                await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+                await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+                await BotIsInAsync(w, World.Voice);
+                foreach (var user in new[] { w.Alice, w.Bob })
+                {
+                    await w.Discord.TakeDownAsync(w.Home);
+                    await Task.Delay(300);
+                    w.Home.VoiceChannelOfUser.TryRemove(user.Id, out _);
+                    await w.Discord.BringBackAsync(w.Home);
+                    if (user == w.Alice)
+                    {
+                        // Bob is still there.
+                        await StaysInAsync(w, World.Voice, 2500);
+                    }
+                }
+
+                await BotIsInAsync(w, null);
+            });
+        }),
+        ("extras: leaves without Lavalink too, by itself and by command", async w =>
+        {
+            await WithIntroAsync(w, async () =>
+            {
+                w.Lavalink.IsDown = true;
+                try
+                {
+                    await w.StartBotAsync();
+                    await WithSettingAsync(w, "leave_when_alone_seconds", 1, async () =>
+                    {
+                        // Comes for the intro, which it cannot play.
+                        await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+                        await BotIsInAsync(w, World.Voice);
+                        await w.Discord.MoveAsync(w.Alice, w.Home, null);
+                        await BotIsInAsync(w, null);
+                    });
+                    await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+                    await w.Discord.SayAsync(w.Bob, World.Text, "*join");
+                    await BotIsInAsync(w, World.Voice);
+                    await w.Discord.SayAsync(w.Bob, World.Text, "*leave");
+                    await BotIsInAsync(w, null);
+                }
+                finally
+                {
+                    w.Lavalink.IsDown = false;
+                    await w.StartBotAsync();
+                }
+            });
+        }),
         ("extras: 0 seconds means that it never leaves by itself", async w =>
         {
             await WithSettingAsync(w, "leave_when_alone_seconds", 0, async () =>
@@ -142,6 +196,11 @@ public static partial class Scenarios
             await w.ExpectTextAsync(w.Alice, "*intro", "`zurna iki`");
             // Not known, so there is no reason to refuse it.
             await w.ExpectTextAsync(w.Alice, "*intro ışık", "`ışık`");
+            // Somebody replaced the files.
+            w.Lavalink.Lengths["şarkı"] = TimeSpan.FromSeconds(1);
+            w.Lavalink.Lengths["ışık"] = TimeSpan.FromSeconds(16);
+            await w.ExpectTextAsync(w.Alice, "*intro şarkı", "now `şarkı`");
+            await w.ExpectTextAsync(w.Alice, "*intro ışık", "too long");
             w.Lavalink.Lengths.Clear();
             // A name that only members of the home server may see.
             var outside = await w.AskInAsync(World.OutsideText, w.Alice, "*intro");
@@ -317,6 +376,32 @@ public static partial class Scenarios
                 }, "zurna iki");
             });
         }),
+        ("extras: an intro that fails does not count", async w =>
+        {
+            await WithIntroAsync(w, async () =>
+            {
+                await w.ExpectThumbsUpAsync(w.Bob, $"*join <#{World.Voice}>");
+                await BotIsInAsync(w, World.Voice);
+                w.Lavalink.RefusesUpdates = true;
+                try
+                {
+                    var failures = Failures();
+                    await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+                    await Wait.UntilAsync("the intro to fail", () => Failures() > failures);
+                }
+                finally
+                {
+                    w.Lavalink.RefusesUpdates = false;
+                }
+
+                // Only from here on, because Alice had intros in other scenarios.
+                await w.Database.Settings.DeleteManyAsync(new BsonDocument("Key", "intro_cooldown_minutes"));
+                await w.Discord.MoveAsync(w.Alice, w.Home, null);
+                await ExpectIntroAsync(w, () => w.Discord.MoveAsync(w.Alice, w.Home, World.Voice), "zurna iki");
+            });
+
+            int Failures() => Regex.Count(w.FullLog, "Could not play the intro");
+        }),
         ("extras: no intro for muted people, or for tracks a server may not play", async w =>
         {
             await WithIntroAsync(w, async () =>
@@ -379,6 +464,32 @@ public static partial class Scenarios
             await PlayAndWatchAsync(w, "*slow hoppala");
             Check.Equal("""{"volume":2}""", (await PlayAndWatchAsync(w, "*loud hoppala")).Track.Filters, "Filters of a second effect");
         }),
+        ("extras: an effect that comes after the bot left plays nothing and does not stay", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.SetPointsAsync(w.Alice, 100);
+            await LeaveIfJoinedAsync(w);
+            var delay = w.Lavalink.VoiceConnectDelay;
+            w.Lavalink.VoiceConnectDelay = TimeSpan.FromMilliseconds(1200);
+            try
+            {
+                var started = w.Lavalink.Started.Count;
+                var answer = w.AskAsync(w.Alice, "*nightcore hoppala");
+                await Wait.UntilAsync("the bot to join", () => w.Lavalink.HasPlayer(w.Home.Id));
+                await Task.Delay(200);
+                await w.Discord.SayAsync(w.Alice, World.Text, "*leave");
+                Check.Contains("Could not play", (await answer).Text, "Answer to an effect after leaving");
+                Check.Equal(started, w.Lavalink.Started.Count, "Sounds started after leaving");
+                Check.That(!w.Lavalink.HasPlayer(w.Home.Id), "Lavalink still has a player after the bot left.");
+                Check.Equal(100, await w.PointsAsync(w.Alice), "Points after an effect that did not play");
+            }
+            finally
+            {
+                w.Lavalink.VoiceConnectDelay = delay;
+            }
+
+            Check.Equal("{}", (await w.PlayAsync(w.Alice, "*play hoppala")).Filters, "Filters of the next normal sound");
+        }),
         ("extras: a normal sound is asked for as before when there was no effect", async w =>
         {
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
@@ -393,15 +504,16 @@ public static partial class Scenarios
         ("extras: effects play random tracks, cost the same and answer mistakes", async w =>
         {
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.SetPointsAsync(w.Alice, 100);
+            await w.PlayAsync(w.Alice, "*slow ışık");
+            await w.PlaysLoggedAsync();
+            Check.Equal(90, await w.PointsAsync(w.Alice), "Points after one play with an effect");
+            // After counting the points: a random track can be the same one, which has a higher price the second time.
             await WithoutMissingFileAsync(w, async () =>
             {
                 Check.Equal("""{"timescale":{"rate":1.25}}""", (await w.PlayAsync(w.Alice, "*nightcore")).Filters, "Filters of a random track");
             });
             await w.PlaysLoggedAsync();
-            await w.SetPointsAsync(w.Alice, 100);
-            await w.PlayAsync(w.Alice, "*slow ışık");
-            await w.PlaysLoggedAsync();
-            Check.Equal(90, await w.PointsAsync(w.Alice), "Points after one play with an effect");
             await w.SetPointsAsync(w.Alice, 5);
             await w.ExpectTextAsync(w.Alice, "*fast hoppala", "enough points");
             var answer = await w.AskAsync(w.Alice, "*deep qqqqqqqqqq");

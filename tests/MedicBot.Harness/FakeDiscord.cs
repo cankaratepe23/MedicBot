@@ -151,6 +151,12 @@ public sealed class FakeDiscord
         await DispatchAsync("VOICE_STATE_UPDATE", state);
     }
 
+    /// <summary>A server goes down, as in an outage at Discord. The connection of the bot stays.</summary>
+    public Task TakeDownAsync(FakeGuild guild) =>
+        DispatchAsync("GUILD_DELETE", new JsonObject { ["id"] = guild.Id.ToString(), ["unavailable"] = true });
+
+    public Task BringBackAsync(FakeGuild guild) => DispatchAsync("GUILD_CREATE", GuildJson(guild));
+
     /// <summary>Drops the gateway connection without a goodbye, as a network failure does.</summary>
     public void DropConnection() => _gateway?.Abort();
 

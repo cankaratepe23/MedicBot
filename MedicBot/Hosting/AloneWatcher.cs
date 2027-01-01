@@ -50,10 +50,12 @@ public sealed class AloneWatcher(DiscordClient client, IAudioService audioServic
 
     private async Task LookAsync(ulong guildId)
     {
+        audioService.Players.TryGetPlayer(guildId, out var player);
         // Without a connection nobody knows who is there. After a new one, the channel has to be empty for the whole time again.
+        // Without Lavalink there is no player, but the bot can still be in a channel.
         if (!client.AllShardsConnected || !client.Guilds.TryGetValue(guildId, out var guild) || guild.IsUnavailable ||
-            !audioService.Players.TryGetPlayer(guildId, out var player) ||
-            !guild.Channels.TryGetValue(player.VoiceChannelId, out var channel) || channel.HasPeople())
+            (player?.VoiceChannelId ?? guild.VoiceStates.GetValueOrDefault(client.CurrentUser.Id)?.ChannelId) is not { } channelId ||
+            !guild.Channels.TryGetValue(channelId, out var channel) || channel.HasPeople())
         {
             _alone.Remove(guildId);
             return;
@@ -75,5 +77,5 @@ public sealed class AloneWatcher(DiscordClient client, IAudioService audioServic
         await audioManager.LeaveAsync(guild);
     }
 
-    private sealed record Alone(ILavalinkPlayer Player, ulong ChannelId, DateTime Since);
+    private sealed record Alone(ILavalinkPlayer? Player, ulong ChannelId, DateTime Since);
 }

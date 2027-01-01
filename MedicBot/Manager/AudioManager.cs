@@ -538,6 +538,14 @@ public partial class AudioManager : IAudioManager
     {
         // Not GetLavalinkConnection: that one joins a channel first, only to leave it again.
         var connection = await GetExistingLavalinkConnection(guild);
+        if (connection == null && guild.VoiceStates.ContainsKey(_client.CurrentUser.Id))
+        {
+            // Without Lavalink the bot gets into the channel, but there is no player.
+            await _audioService.DiscordClient.SendVoiceUpdateAsync(guild.Id, null);
+            Log.Information("Voice disconnected from {Guild} without a player", guild);
+            return;
+        }
+
         if (connection == null)
         {
             Log.Warning(Constants.NotConnectedToVoiceLog);

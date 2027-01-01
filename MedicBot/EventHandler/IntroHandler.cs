@@ -56,13 +56,22 @@ public sealed class IntroHandler(IIntroRepository introRepository, IAudioReposit
 
             // Set before playing, so leaving and coming back meanwhile does not play it twice.
             _lastIntros[userId] = DateTime.UtcNow;
-            if (await audioManager.PlayIntroAsync(track, channel, userId))
+            var hasPlayed = false;
+            try
+            {
+                hasPlayed = await audioManager.PlayIntroAsync(track, channel, userId);
+            }
+            finally
+            {
+                if (!hasPlayed)
+                {
+                    _lastIntros.TryRemove(userId, out _);
+                }
+            }
+
+            if (hasPlayed)
             {
                 Log.Information("Played the intro {AudioTrack} of {User}", track, userId);
-            }
-            else
-            {
-                _lastIntros.TryRemove(userId, out _);
             }
         }
         catch (Exception e)

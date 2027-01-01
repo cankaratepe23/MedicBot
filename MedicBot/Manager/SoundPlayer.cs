@@ -65,6 +65,8 @@ public sealed class SoundPlayer(IPlayerProperties<SoundPlayer, LavalinkPlayerOpt
                 request.EndTime = end;
             }
 
+            // Without this, a sound that comes after leaving makes Lavalink create a new player, which keeps the filters.
+            EnsureNotDestroyed();
             await ApiClient.UpdatePlayerAsync(SessionId, GuildId, request, cancellationToken);
         }
         catch
