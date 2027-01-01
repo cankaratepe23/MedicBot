@@ -354,9 +354,10 @@ public class AudioManager : IAudioManager
     ///     The first sound after a fresh join used to be silent: Lavalink accepts the track before its voice connection
     ///     is up. Wait until Lavalink reports the player as connected, or for at most the <c>join_play_wait_ms</c>
     ///     setting (default 2000 ms; 0 or less turns both waits off).
-    ///     Connected is still too early: the listeners first need to agree on new encryption keys (DAVE) with the bot.
-    ///     Measured on Discord, a track started right away lost its first 400 ms, so wait a little longer
-    ///     (<c>join_play_settle_ms</c>, default 700 ms).
+    ///     Connected can still be too early for the listeners, who need new encryption keys (DAVE) first. Measured on
+    ///     Discord: tracks started within 11 ms of joining lost their first 360 to 610 ms (5 of 5), tracks started after
+    ///     105 ms lost nothing (2 of 2). So never start earlier than <c>join_play_settle_ms</c> (default 150 ms) after
+    ///     joining. Keep this short, because joining and playing at once is a main feature.
     /// </summary>
     private async Task WaitForVoiceConnectionAsync(LavalinkPlayer player)
     {
@@ -376,7 +377,11 @@ public class AudioManager : IAudioManager
         Log.Information("After joining, Lavalink reported the voice connection as {State} after {Ms} ms (max wait {MaxWaitMs} ms)",
             player.ConnectionState.IsConnected ? "connected" : "not connected yet", stopwatch.ElapsedMilliseconds, maxWaitMs);
 
-        await Task.Delay(Math.Max(0, GetMilliseconds(Constants.JoinPlaySettleMs, 700)));
+        var remainingMs = GetMilliseconds(Constants.JoinPlaySettleMs, 150) - (int)stopwatch.ElapsedMilliseconds;
+        if (remainingMs > 0)
+        {
+            await Task.Delay(remainingMs);
+        }
     }
 
     private int GetMilliseconds(string settingKey, int defaultValue)
