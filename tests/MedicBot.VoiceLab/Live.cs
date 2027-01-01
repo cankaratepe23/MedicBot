@@ -139,6 +139,51 @@ internal static class Live
         return 0;
     }
 
+    /// <summary>Joins a test channel, and shows which track MedicBot would play for what people there say.</summary>
+    public static async Task<int> TryAsync(ulong channelId, string modelFolder, string namesFolder, int seconds)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        // From the user secrets, and never printed.
+        var token = new ConfigurationBuilder().AddUserSecrets(typeof(Live).Assembly).Build()["Token"]
+                    ?? throw new InvalidOperationException("Set the user secret Token.");
+        ulong guildId;
+        using (var rest = new RestClient(new BotToken(token)))
+        {
+            var channel = (IGuildChannel)await rest.GetChannelAsync(channelId);
+            if (!IsTestChannel(channel))
+            {
+                Console.WriteLine($"'{channel.Name}' is not a test channel. This test prints what people say, so it only joins channels with \"test\" in their name.");
+                return 1;
+            }
+
+            guildId = channel.GuildId;
+        }
+
+        var trial = new Trial(Scoring.Matcher(namesFolder), Console.WriteLine);
+        await using var listener = new DiscordListener(token, modelFolder, trial.Handle, _ => { });
+        await listener.StartAsync();
+        await Task.Delay(1500);
+        await listener.JoinAsync(new JoinRequest(guildId, channelId, []));
+        var voice = listener.GetVoice(guildId)!;
+        Console.WriteLine($"Ready for {seconds} seconds. Say \"hey medic\" and the name of a sound. Ctrl+C stops earlier.");
+        var clock = Stopwatch.StartNew();
+        var known = 0;
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            if (voice.Cache.SsrcUsers.Count != known)
+            {
+                known = voice.Cache.SsrcUsers.Count;
+                await listener.JoinAsync(new JoinRequest(guildId, channelId, [..voice.Cache.SsrcUsers.Values]));
+            }
+
+            trial.Tick();
+            await Task.Delay(50);
+        }
+
+        trial.PrintSummary();
+        return 0;
+    }
+
     /// <summary>Starts the real listener program and talks to it like MedicBot does.</summary>
     public static async Task<int> RunProgramAsync(ulong channelId, ulong speaker, string modelFolder, int seconds)
     {

@@ -89,6 +89,19 @@ internal static class MatchingChecks
             Equal(expected, Simulate(matcher, pieces), $"Plays for '{pieces}'");
         }
 
+        // The output of "try".
+        var lines = new List<string>();
+        var trial = new Trial(matcher, lines.Add);
+        foreach (var text in new[] { "bugün hava güzel", "HEY MEDİC HOPPALA", "HEY MEDİC ABCDEFGHIJ" })
+        {
+            trial.Handle(new SpeechStarted(1, 2));
+            trial.Handle(new SpeechHeard(1, 2, text, 1000, 100));
+            trial.Tick(DateTime.UtcNow.AddSeconds(10));
+        }
+
+        Equal("WOULD PLAY: hoppala", string.Join('|', lines.Where(line => line.StartsWith("WOULD"))), "Try plays only the known sound");
+        Equal("1", lines.Count(line => line.Contains("no sound fits")).ToString(), "Try explains what did not fit");
+
         Console.WriteLine(failed == 0 ? "All checks passed." : $"{failed} checks failed.");
         return failed == 0 ? 0 : 1;
     }
