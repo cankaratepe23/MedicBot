@@ -1,6 +1,5 @@
-using System.Security.Authentication;
-using System.Security.Claims;
 using MedicBot.Manager;
+using MedicBot.Model;
 using MedicBot.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,18 +12,22 @@ public class UserController : ControllerBase
 {
     private readonly IUserManager _userManager;
     private readonly IAudioManager _audioManager;
+    private readonly IShareManager _shareManager;
+    private readonly IProfileManager _profileManager;
 
-    public UserController(IUserManager userManager, IAudioManager audioManager)
+    public UserController(IUserManager userManager, IAudioManager audioManager, IShareManager shareManager, IProfileManager profileManager)
     {
         _userManager = userManager;
         _audioManager = audioManager;
+        _shareManager = shareManager;
+        _profileManager = profileManager;
     }
 
     [HttpGet("@me/Favorites")]
     [Authorize(Policy = "CombinedPolicy")]
     public IActionResult GetFavorites()
     {
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserId();
         var userFavorites = _userManager.GetFavoriteTrackIds(userId).Select(id => id.ToString());
         return Ok(userFavorites);
     }
@@ -34,7 +37,7 @@ public class UserController : ControllerBase
     [Authorize(Policy = "CombinedPolicy")]
     public IActionResult AddFavorite(string trackId)
     {
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserId();
         var track = _audioManager.FindById(trackId);
         if (track == null)
         {
@@ -50,7 +53,7 @@ public class UserController : ControllerBase
     [Authorize(Policy = "CombinedPolicy")]
     public IActionResult DeleteFavorite(string trackId)
     {
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserId();
         var track = _audioManager.FindById(trackId);
         if (track == null)
         {
@@ -65,15 +68,38 @@ public class UserController : ControllerBase
     [Authorize(Policy = "CombinedPolicy")]
     public async Task<IActionResult> GetBalance()
     {
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserId();
         var userBalance = await _userManager.GetPointsByIdAsync(userId);
         return Ok(userBalance);
     }
 
-    private ulong GetCurrentUserId()
+    [HttpGet("@me")]
+    [Authorize(Policy = "CombinedPolicy")]
+    [ProducesResponseType(typeof(ProfileDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetProfile()
     {
-        var userClaim = HttpContext.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)
-                        ?? throw new InvalidCredentialException();
-        return Convert.ToUInt64(userClaim.Value);
+        try
+        {
+            return Ok(await _profileManager.GetAsync(User.GetUserId()));
+        }
+        catch (Exception e)
+        {
+            return this.Failed(e);
+        }
+    }
+
+    [HttpGet("@me/Shares")]
+    [Authorize(Policy = "CombinedPolicy")]
+    [ProducesResponseType(typeof(IEnumerable<ShareDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetShares()
+    {
+        try
+        {
+            return Ok(await _shareManager.GetSharesAsync(User.GetUserId()));
+        }
+        catch (Exception e)
+        {
+            return this.Failed(e);
+        }
     }
 }

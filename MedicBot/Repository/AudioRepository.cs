@@ -11,6 +11,9 @@ namespace MedicBot.Repository;
 
 public class AudioRepository : IAudioRepository
 {
+    private static readonly Collation[] IgnoringCase =
+        [new("tr", strength: CollationStrength.Secondary), new("en", strength: CollationStrength.Secondary)];
+
     private readonly IMongoCollection<AudioTrack> _collection;
 
     public AudioRepository(IMongoDatabase database)
@@ -21,12 +24,26 @@ public class AudioRepository : IAudioRepository
 
     public AudioTrack? FindById(string id)
     {
-        return _collection.Find(a => a.Id == new ObjectId(id)).FirstOrDefault();
+        return ObjectId.TryParse(id, out var objectId) ? _collection.Find(a => a.Id == objectId).FirstOrDefault() : null;
     }
 
     public bool NameExists(string name)
     {
-        return _collection.Find(a => a.Name == name).Any();
+        return FindTakenName([name]) is not null;
+    }
+
+    public string? FindTakenName(IEnumerable<string> names, ObjectId? except = null)
+    {
+        var filter = Builders<AudioTrack>.Filter.In(a => a.Name, names);
+        if (except is not null)
+        {
+            filter &= Builders<AudioTrack>.Filter.Ne(a => a.Id, except.Value);
+        }
+
+        // Older tracks can have capital letters, from archives and the import. Turkish and English disagree about I and i,
+        // and a name that is equal for either of them would confuse people.
+        return IgnoringCase.Select(collation => _collection.Find(filter, new FindOptions { Collation = collation }).FirstOrDefault()?.Name)
+            .FirstOrDefault(name => name is not null);
     }
 
     public AudioTrack? FindByNameExact(string name)
@@ -159,6 +176,20 @@ public class AudioRepository : IAudioRepository
         audioTrack.LastModifiedAt = DateTime.UtcNow;
         var replaceResult = _collection.ReplaceOne(a => a.Id == audioTrack.Id, audioTrack);
         return replaceResult.MatchedCount == 1;
+    }
+
+    public void UpdatePrice(AudioTrack audioTrack)
+    {
+        _collection.UpdateOne(a => a.Id == audioTrack.Id, Builders<AudioTrack>.Update
+            .Set(a => a.Price, audioTrack.Price).Set(a => a.LastPriceUpdateAt, audioTrack.LastPriceUpdateAt));
+    }
+
+    public AudioTrack? UpdateDetails(ObjectId id, string name, List<string> aliases, List<string> tags, bool isGlobal)
+    {
+        return _collection.FindOneAndUpdate<AudioTrack>(a => a.Id == id, Builders<AudioTrack>.Update
+                .Set(a => a.Name, name).Set(a => a.Aliases, aliases).Set(a => a.Tags, tags).Set(a => a.IsGlobal, isGlobal)
+                .Set(a => a.LastModifiedAt, DateTime.UtcNow),
+            new FindOneAndUpdateOptions<AudioTrack> { ReturnDocument = ReturnDocument.After });
     }
 
     public void Delete(ObjectId id)

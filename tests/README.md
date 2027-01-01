@@ -9,7 +9,7 @@ dotnet run --project tests/MedicBot.Harness
 
 It builds the bot, runs every scenario and ends with exit code 0 only if all of them pass. A run takes about a minute.
 
-Needs the .NET 10 SDK and Docker, and this image once (about 650 MB):
+Needs the .NET 10 SDK, FFmpeg (`ffmpeg` and `ffprobe`) and Docker, and this image once (about 650 MB):
 
 ```bash
 docker pull mongodb/mongodb-atlas-local:8.0.28
@@ -29,7 +29,9 @@ docker pull mongodb/mongodb-atlas-local:8.0.28
 | Bot | The real build, unmodified, as its own process in an empty temporary folder with made-up secrets |
 | MongoDB and search | Real, in a local container. Each run uses a new database and deletes it afterwards |
 | Discord REST API, gateway and CDN | `FakeDiscord.cs` |
-| Lavalink | `FakeLavalink.cs`. It records which file the bot started, and whether the voice connection was up by then |
+| Lavalink | `FakeLavalink.cs`. It records which file the bot started, with which filters, and whether the voice connection was up by then |
+| Dictionaries and prayer times | `FakeWebServices.cs` |
+| Clock | Real, but a scenario can set it with `World.SetClock`, for features that use `TimeProvider` |
 
 `MedicBot.Harness.Hooks` is loaded into the bot process through `DOTNET_STARTUP_HOOKS`. It sends Discord and Lavalink
 traffic to the fakes, blocks every other outgoing web request, and stops the bot if its database is not on this PC.
@@ -40,7 +42,7 @@ The harness projects are deliberately not in `MedicBot.sln`, so they cannot affe
 
 ## Adding a scenario
 
-Add an entry to `Scenarios.cs`. Points, prices, mutes and voice channels are reset before each one.
+Add an entry to `Scenarios.cs`, or to `WebScenarios.cs` for the web UI. Points, prices, mutes and voice channels are reset before each one.
 
 ```csharp
 ("play: by name", async w =>
@@ -55,7 +57,7 @@ Add an entry to `Scenarios.cs`. Points, prices, mutes and voice channels are res
 - Real audio: nobody listens to the sound, and there is no real voice connection or DAVE encryption.
 - Differences between the real services and the fakes, for example rate limits and permissions.
 - The production search index. The harness creates its own, based on what the bot's queries need.
-- The web UI: logging in through Discord, cookies, CORS, share links and live updates.
+- The web UI itself. Only the API that it uses is covered, and not logging in through Discord or CORS.
 
 ## Live test
 

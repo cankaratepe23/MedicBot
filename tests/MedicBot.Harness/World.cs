@@ -33,6 +33,7 @@ public sealed class World : IAsyncDisposable
     public FakeDiscord Discord { get; } = new();
     public FakeLavalink Lavalink { get; } = new();
     public FakeListener Listener { get; } = new();
+    public FakeWebServices Web { get; } = new();
     public BotProcess Bot { get; private set; } = null!;
 
     /// <summary>The server that may play every track, and one that may only play global tracks.</summary>
@@ -45,6 +46,12 @@ public sealed class World : IAsyncDisposable
     public FakeUser Alice { get; private set; } = null!;
     public FakeUser Bob { get; private set; } = null!;
     public FakeUser OtherBot { get; private set; } = null!;
+
+    /// <summary>The person with the owner's ID in the bot's constants. Not in any server here.</summary>
+    public FakeUser BotOwner { get; private set; } = null!;
+
+    /// <summary>Environment variables for the bot, from its next start on.</summary>
+    public Dictionary<string, string> BotSettings { get; } = [];
 
     public string FullLog => _earlierLogs + Bot.Log;
 
@@ -82,6 +89,9 @@ public sealed class World : IAsyncDisposable
         _servers.Map("/version", () => "4.2.0");
         _servers.MapPost("/listener", (HttpRequest request) => Listener.HandleRequestAsync(request));
         _servers.MapGet("/listener", (HttpContext context) => Listener.SendEventsAsync(context));
+        _servers.MapGet("/gts", (HttpRequest request) => Web.TurkishAsync(request));
+        _servers.MapGet("/api/v2/entries/en/{word}", (HttpRequest request, string word) => Web.EnglishAsync(request, word));
+        _servers.MapGet("/v1/timingsByCity/{date}", (HttpRequest request, string date) => Web.PrayerTimesAsync(request, date));
         _servers.Map("/v4/{**path}", (HttpRequest request, string path) => Lavalink.HandleRestAsync(request, path));
         await _servers.StartAsync();
         Discord.BaseUrl = new Uri(_servers.Urls.First());
@@ -97,8 +107,9 @@ public sealed class World : IAsyncDisposable
         Alice = new FakeUser(100000000000000002, "alice");
         Bob = new FakeUser(100000000000000003, "bob");
         OtherBot = new FakeUser(100000000000000004, "otherbot", true);
+        BotOwner = new FakeUser(ulong.Parse(Regex.Match(constants, @"OwnerId\s*=\s*(\d+)").Groups[1].Value), "botowner");
         Discord.ApplicationOwner = Owner;
-        Discord.Users.AddRange([Owner, Alice, Bob, OtherBot]);
+        Discord.Users.AddRange([Owner, Alice, Bob, OtherBot, BotOwner]);
 
         Home = new FakeGuild(whitelisted, "Home");
         Home.Members.AddRange([Owner, FakeDiscord.Bot, Alice, Bob, OtherBot]);
@@ -127,7 +138,7 @@ public sealed class World : IAsyncDisposable
             await Bot.DisposeAsync();
         }
 
-        Bot = BotProcess.Start(_botDll, _hooksDll, folder, Discord.BaseUrl, Database);
+        Bot = BotProcess.Start(_botDll, _hooksDll, folder, Discord.BaseUrl, Database, BotSettings);
         try
         {
             await Wait.UntilAsync("the bot to start", () =>
@@ -212,14 +223,17 @@ public sealed class World : IAsyncDisposable
         await Database.Mutes.DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
         await Database.Tracks.UpdateManyAsync(FilterDefinition<BsonDocument>.Empty,
             Builders<BsonDocument>.Update.Set("Price", 0).Set("LastPriceUpdateAt", BsonNull.Value));
+        SetClock(null);
+        Web.Mode = ServiceMode.Works;
         _logMark = Bot.Log.Length;
     }
 
-    /// <summary>A play charges points and writes its log entry after the sound starts. Waits until that is done.</summary>
+    /// <summary>A play charges points and writes its log entry after the sound starts. Waits until that is done. Intros and links do neither.</summary>
     public Task PlaysLoggedAsync()
     {
         return Wait.UntilAsync("all plays to be logged", TimeSpan.FromSeconds(5), async () =>
-            await Database.PlaybackLogs.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty) == Lavalink.Started.Count);
+            await Database.PlaybackLogs.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty) ==
+            Lavalink.Started.Count(s => !s.File.StartsWith("https:")) - Regex.Count(FullLog, "Played the intro"));
     }
 
     /// <summary>
@@ -318,6 +332,21 @@ public sealed class World : IAsyncDisposable
     }
 
     public string InBotFolder(string path) => Path.Combine(Bot.Folder, path);
+
+    /// <summary>Stops the bot's clock at a time in Turkey, or lets it run again. Only for features that use TimeProvider.</summary>
+    public void SetClock(DateTime? inTurkey)
+    {
+        var file = InBotFolder("harness-clock.txt");
+        if (inTurkey is null)
+        {
+            File.Delete(file);
+            return;
+        }
+
+        // Moved into place, so the bot never reads half of it.
+        File.WriteAllText(file + ".new", new DateTimeOffset(DateTime.SpecifyKind(inTurkey.Value, DateTimeKind.Unspecified), TimeSpan.FromHours(3)).UtcTicks.ToString());
+        File.Move(file + ".new", file, true);
+    }
 
     #endregion
 

@@ -59,9 +59,33 @@ $env:MedicBot_MongoDb__ConnectionString = "mongodb://..."
 
 These can also be set in Docker (`--env` / `env_file`), systemd (`Environment=`), or any other deployment mechanism.
 
+### Optional settings for the web UI
+
+| Configuration Key      | Environment Variable             | Default                            | Use |
+|------------------------|----------------------------------|------------------------------------|-----|
+| `ShareLinks:BaseUrl`   | `MedicBot_ShareLinks__BaseUrl`   | `https://medicbot.comaristan.com`  | Start of the share links. The proxy must send `/s/*` of this address to the bot, and `AllowedHosts` must contain its host |
+| `Uploads:FfmpegPath`   | `MedicBot_Uploads__FfmpegPath`   | `ffmpeg`                           | Makes uploaded WAV and FLAC files smaller |
+| `Uploads:FfprobePath`  | `MedicBot_Uploads__FfprobePath`  | `ffprobe`                          | Checks that an upload is a sound, and its length |
+
+Without FFmpeg, uploads still work: WAV and FLAC files stay as they are, and only the first bytes of a file are checked.
+Uploads can be up to 50 MB, so the proxy must allow bodies of that size.
+
 ### appsettings.Development.json
 
 `appsettings.Development.json` contains placeholder values set to `SET_VIA_USER_SECRETS`. You can replace these with actual values for local development, but **do not commit actual secrets to git**.
+
+## Chat features
+
+| Command | Effect |
+|---|---|
+| `*tdk <word>` | Looks up a Turkish word in the TDK dictionary |
+| `*define <word>` | Looks up an English word |
+| `*iftar on`, `*iftar off` | Turns answers to questions like "iftara ne kadar kaldı" on or off in this server. They are on by default |
+| `*trigger add <phrase> \| <reply>` | Answers messages that contain the phrase. The reply `play: <track>` plays a track |
+| `*trigger list`, `*trigger remove <phrase>` | Shows or removes them |
+
+`*iftar` and `*trigger` need the permission to manage the server. The web services have defaults and need no key. They can be
+changed with `Chat:TurkishDictionaryUrl`, `Chat:EnglishDictionaryUrl` and `Chat:PrayerTimesUrl`.
 
 ## Testing
 

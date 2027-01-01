@@ -48,8 +48,10 @@ public static class Constants
     public const string PriceIncreasePerUse = "price_increase_per_use";
     public const string PriceDecreasePerMinute = "price_decrease_per_minute";
     public const string PriceMaximum = "price_maximum";
+    public static readonly TimeSpan LoginLifetime = TimeSpan.FromDays(60);
     public const long MaxDownloadBytes = 200 * 1024 * 1024;
     public const long MaxExtractedBytes = 1024L * 1024 * 1024;
+    public const int MaxArchiveEntries = 2000;
     public const string WebUiOrigin = "https://medicbot.comaristan.com";
 
     // The web UI on a developer's computer (npm run dev). Only allowed when the bot runs in the Development environment.
@@ -59,11 +61,14 @@ public static class Constants
     public const string GlobalTesters = "global_testers";
     public const string JoinPlayWaitMs = "join_play_wait_ms";
     public const string JoinPlaySettleMs = "join_play_settle_ms";
+    public const string LeaveWhenAloneSeconds = "leave_when_alone_seconds";
+    public const string IntroDelayMs = "intro_delay_ms";
+    public const string IntroCooldownMinutes = "intro_cooldown_minutes";
 
     public static readonly HashSet<string> ObservedSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints};
 
     public static readonly HashSet<string>
-        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs, JoinPlaySettleMs};
+        IntegerSettingKeys = new() {MinNumberOfUsersNeededToEarnPoints, DefaultScore, PriceIncreasePerUse, PriceDecreasePerMinute, PriceMaximum, JoinPlayWaitMs, JoinPlaySettleMs, LeaveWhenAloneSeconds, IntroDelayMs, IntroCooldownMinutes};
 
     public static readonly HashSet<string> HiddenSettingsKeys = new() {SillyZonkaWonka};
 

@@ -76,6 +76,10 @@ public sealed class FakeDiscord
 
     /// <summary>Refuses the next attempt to continue a dropped session, as Discord does after a long gap.</summary>
     public bool RefuseNextResume { get; set; }
+
+    /// <summary>How long Discord takes to put the bot into a voice channel.</summary>
+    public TimeSpan BotJoinDelay { get; set; }
+
     public bool IsConnected => _gateway?.State == WebSocketState.Open;
 
     private ulong NewId() => (ulong)Interlocked.Increment(ref _nextId);
@@ -138,6 +142,20 @@ public sealed class FakeDiscord
 
         await DispatchAsync("VOICE_STATE_UPDATE", VoiceStateJson(user, guild, channelId, true));
     }
+
+    /// <summary>Mutes or unmutes the own microphone. Discord sends the same event as for joining.</summary>
+    public async Task SetMicrophoneAsync(FakeUser user, FakeGuild guild, bool isMuted)
+    {
+        var state = VoiceStateJson(user, guild, guild.VoiceChannelOfUser[user.Id], true);
+        state["self_mute"] = isMuted;
+        await DispatchAsync("VOICE_STATE_UPDATE", state);
+    }
+
+    /// <summary>A server goes down, as in an outage at Discord. The connection of the bot stays.</summary>
+    public Task TakeDownAsync(FakeGuild guild) =>
+        DispatchAsync("GUILD_DELETE", new JsonObject { ["id"] = guild.Id.ToString(), ["unavailable"] = true });
+
+    public Task BringBackAsync(FakeGuild guild) => DispatchAsync("GUILD_CREATE", GuildJson(guild));
 
     /// <summary>Drops the gateway connection without a goodbye, as a network failure does.</summary>
     public void DropConnection() => _gateway?.Abort();
@@ -291,12 +309,27 @@ public sealed class FakeDiscord
             return Results.Json(new { message = "Invalid Form Body", code = 50035 }, statusCode: 400);
         }
 
+        if ((payload["embeds"] as JsonArray ?? []).Any(e => !IsValidEmbed(e!)))
+        {
+            return Results.Json(new { message = "Invalid Form Body", code = 50035 }, statusCode: 400);
+        }
+
         var replyTo = payload["message_reference"]?["message_id"]?.ToString();
         var message = MessageJson(id, channelId, Bot, text, []);
         message["embeds"] = payload["embeds"]?.DeepClone() ?? new JsonArray();
         _messages[id] = message;
         Record(new BotAction("message", channelId, id, replyTo is null ? null : ulong.Parse(replyTo), text, payload, files));
         return Json(message.DeepClone());
+    }
+
+    private static bool IsValidEmbed(JsonNode embed)
+    {
+        var title = embed["title"]?.ToString() ?? "";
+        var description = embed["description"]?.ToString() ?? "";
+        var fields = (embed["fields"] as JsonArray ?? []).Select(f => (Name: f!["name"]!.ToString(), Value: f["value"]!.ToString())).ToList();
+        return title.Length <= 256 && description.Length <= 4096 && fields.Count <= 25 &&
+               fields.All(f => f.Name.Length is > 0 and <= 256 && f.Value.Length is > 0 and <= 1024) &&
+               title.Length + description.Length + fields.Sum(f => f.Name.Length + f.Value.Length) <= 6000;
     }
 
     private static IResult Json(JsonNode node) => Results.Text(node.ToJsonString(), "application/json");
@@ -380,6 +413,7 @@ public sealed class FakeDiscord
     {
         var guild = Guilds.First(g => g.Id.ToString() == data["guild_id"]!.ToString());
         var channel = data["channel_id"]?.ToString();
+        await Task.Delay(BotJoinDelay);
         await MoveAsync(Bot, guild, channel is null ? null : ulong.Parse(channel));
         if (channel is not null)
         {

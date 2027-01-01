@@ -31,6 +31,7 @@ public sealed class TestDatabase : IAsyncDisposable
     public IMongoCollection<BsonDocument> Settings => Db.GetCollection<BsonDocument>("botSettings");
     public IMongoCollection<BsonDocument> Points => Db.GetCollection<BsonDocument>("userPoints");
     public IMongoCollection<BsonDocument> Mutes => Db.GetCollection<BsonDocument>("userMutes");
+    public IMongoCollection<BsonDocument> Shares => Db.GetCollection<BsonDocument>("shares");
     public IMongoCollection<BsonDocument> PlaybackLogs => Db.GetCollection<BsonDocument>("audioPlaybackLogs");
 
     public static async Task<TestDatabase> StartAsync(bool keep)

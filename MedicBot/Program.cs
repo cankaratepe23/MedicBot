@@ -8,6 +8,7 @@ using DSharpPlus.Interactivity;
 using DSharpPlus.Interactivity.Enums;
 using DSharpPlus.Interactivity.Extensions;
 using Lavalink4NET.Extensions;
+using MedicBot.Chat;
 using MedicBot.Commands;
 using MedicBot.EventHandler;
 using MedicBot.Hosting;
@@ -20,6 +21,7 @@ using MedicBot.Voice;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Logging.Console;
@@ -55,7 +57,9 @@ internal static class Program
         {
             options.AddPolicy("MedicBotPolicy", policyBuilder =>
             {
-                policyBuilder.WithOrigins(Constants.WebUiOrigin).WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials();
+                policyBuilder.WithOrigins(Constants.WebUiOrigin).WithMethods("GET", "POST", "DELETE").WithHeaders("x-requested-with","x-signalr-user-agent").AllowCredentials()
+                    // Browsers hide it from the page otherwise, and sent sounds would have no file type.
+                    .WithExposedHeaders("Content-Disposition");
                 
                 if (builder.Environment.IsDevelopment())
                 {
@@ -83,6 +87,9 @@ internal static class Program
         builder.Services.Configure<DiscordOptions>(builder.Configuration.GetSection(DiscordOptions.SectionName));
         builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
         builder.Services.Configure<ListeningOptions>(builder.Configuration.GetSection(ListeningOptions.SectionName));
+        builder.Services.Configure<ShareLinkOptions>(builder.Configuration.GetSection(ShareLinkOptions.SectionName));
+        builder.Services.Configure<UploadOptions>(builder.Configuration.GetSection(UploadOptions.SectionName));
+        builder.Services.Configure<ChatOptions>(builder.Configuration.GetSection(ChatOptions.SectionName));
 
         var discordOptions = builder.Configuration.GetSection(DiscordOptions.SectionName).Get<DiscordOptions>();
         if (string.IsNullOrEmpty(discordOptions?.Token))
@@ -130,7 +137,22 @@ internal static class Program
                     return Task.CompletedTask;
                 };
                 options.Cookie.SameSite = SameSiteMode.None;
-                options.Cookie.MaxAge = TimeSpan.FromDays(7);
+                // Both, because the browser forgets the cookie after one of them and the bot refuses it after the other.
+                options.Cookie.MaxAge = Constants.LoginLifetime;
+                options.ExpireTimeSpan = Constants.LoginLifetime;
+                options.SlidingExpiration = true;
+                options.Events.OnCheckSlidingExpiration = context =>
+                {
+                    // By default only in the second half of its life, and then again for as long as the old one. Logins
+                    // from before this change were shorter, so give each one the full time.
+                    if (context.ElapsedTime > TimeSpan.FromDays(1))
+                    {
+                        context.Properties.ExpiresUtc = context.Properties.IssuedUtc + Constants.LoginLifetime;
+                        context.ShouldRenew = true;
+                    }
+
+                    return Task.CompletedTask;
+                };
             })
             .AddJwtBearer(options =>
             {
@@ -226,11 +248,14 @@ internal static class Program
         builder.Services.AddSingleton<IAudioRepository, AudioRepository>();
         builder.Services.AddSingleton<IAudioPlaybackLogRepository, AudioPlaybackLogRepository>();
         builder.Services.AddSingleton<IImageRepository, ImageRepository>();
+        builder.Services.AddSingleton<IIntroRepository, IntroRepository>();
         builder.Services.AddSingleton<IListeningRepository, ListeningRepository>();
         builder.Services.AddSingleton<IRefreshTokenRepository, RefreshTokenRepository>();
+        builder.Services.AddSingleton<IShareRepository, ShareRepository>();
         builder.Services.AddSingleton<IUserFavoritesRepository, UserFavoritesRepository>();
         builder.Services.AddSingleton<IUserMuteRepository, UserMuteRepository>();
         builder.Services.AddSingleton<IUserPointsRepository, UserPointsRepository>();
+        builder.Services.AddSingleton<IChatSettingsRepository, ChatSettingsRepository>();
 
         // Event Handlers
         builder.Services.AddSingleton<IVoiceStateHandler, VoiceStateHandler>();
@@ -243,6 +268,18 @@ internal static class Program
         builder.Services.AddSingleton<IImageManager, ImageManager>();
         builder.Services.AddSingleton<IImportExportManager, ImportExportManager>();
         builder.Services.AddSingleton<IMiscManager, MiscManager>();
+        builder.Services.AddSingleton<ISoundFileManager, SoundFileManager>();
+        builder.Services.AddSingleton<IShareManager, ShareManager>();
+        builder.Services.AddSingleton<IProfileManager, ProfileManager>();
+
+        // Chat: dictionaries, iftar times and triggers
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddHttpClient(ChatWebClient.HttpClientName, ChatWebClient.Configure);
+        builder.Services.AddSingleton<ChatWebClient>();
+        builder.Services.AddSingleton<DictionaryService>();
+        builder.Services.AddSingleton<PrayerTimes>();
+        builder.Services.AddSingleton<IftarService>();
+        builder.Services.AddSingleton<TriggerService>();
 
         #region Logger Config
 
@@ -290,6 +327,11 @@ internal static class Program
             commands.RegisterCommands<ImportExportCommands>();
             commands.RegisterCommands<MiscCommands>();
             commands.RegisterCommands<ListenCommands>();
+            commands.RegisterCommands<DictionaryCommands>();
+            commands.RegisterCommands<IftarCommands>();
+            commands.RegisterCommands<TriggerCommands>();
+            commands.RegisterCommands<EffectCommands>();
+            commands.RegisterCommands<IntroCommands>();
             commands.RegisterConverter(new StringLowercaseConverter());
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
@@ -303,6 +345,9 @@ internal static class Program
             Timeout = TimeSpan.FromSeconds(15)
         });
         builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<DiscordEventHandler>());
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<ChatMessageHandler>());
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<IntroHandler>(ServiceLifetime.Singleton));
+        builder.Services.ConfigureEventHandlers(events => events.AddEventHandlers<GuildOutageHandler>());
 
         // Registered before AddLavalink, as in Lavalink4NET's own sample, so the client starts first.
         builder.Services.AddHostedService<DiscordBotService>();
@@ -323,6 +368,7 @@ internal static class Program
         // After Lavalink, so it stops before it.
         builder.Services.AddSingleton<VoiceTriggerService>();
         builder.Services.AddHostedService(services => services.GetRequiredService<VoiceTriggerService>());
+        builder.Services.AddHostedService<AloneWatcher>();
 
         #endregion
 

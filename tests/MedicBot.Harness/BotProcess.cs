@@ -35,7 +35,8 @@ public sealed class BotProcess : IAsyncDisposable
         }
     }
 
-    public static BotProcess Start(string botDll, string hooksDll, string folder, Uri harnessUrl, TestDatabase database)
+    public static BotProcess Start(string botDll, string hooksDll, string folder, Uri harnessUrl, TestDatabase database,
+        IReadOnlyDictionary<string, string> settings)
     {
         Directory.CreateDirectory(folder);
         var url = new Uri($"http://127.0.0.1:{FreePort()}");
@@ -70,6 +71,14 @@ public sealed class BotProcess : IAsyncDisposable
         start.Environment["MedicBot_Listening__Program"] = "dotnet";
         start.Environment["MedicBot_Listening__Arguments"] = $"\"{typeof(BotProcess).Assembly.Location}\" {FakeListener.Argument} {harnessUrl}";
         start.Environment["MedicBot_Listening__Token"] = FakeListener.Token;
+        foreach (var service in new[] { "TurkishDictionaryUrl", "EnglishDictionaryUrl", "PrayerTimesUrl" })
+        {
+            start.Environment[$"MedicBot_Chat__{service}"] = harnessUrl.ToString();
+        }
+        foreach (var (key, value) in settings)
+        {
+            start.Environment[key] = value;
+        }
 
         var bot = new BotProcess(new Process { StartInfo = start }, folder, url);
         bot._process.OutputDataReceived += (_, e) => bot.Append(e.Data);

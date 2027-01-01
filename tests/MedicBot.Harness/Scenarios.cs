@@ -6,7 +6,7 @@ using MongoDB.Driver;
 namespace MedicBot.Harness;
 
 /// <summary>What the bot must do, written as what people do and see.</summary>
-public static class Scenarios
+public static partial class Scenarios
 {
     public static readonly (string Name, Func<World, Task> Run)[] All =
     [
@@ -365,7 +365,7 @@ public static class Scenarios
                      })
             {
                 File.WriteAllText(w.InBotFolder(file), "another track");
-                await w.ExpectThumbsUpAsync(w.Alice, command, attachment);
+                await w.AskAsync(w.Alice, command, attachment);
                 Check.Equal("another track", File.ReadAllText(w.InBotFolder(file)), $"Content of {file}");
                 var added = w.InBotFolder((await w.TrackAsync(track))!["Path"].AsString);
                 Check.That(added != w.InBotFolder(file) && new FileInfo(added).Length > 0, $"The new sound of '{track}' was not stored.");
@@ -389,11 +389,11 @@ public static class Scenarios
         }),
         ("catalog: a 7z archive adds every track, and skips names that exist", async w =>
         {
-            await w.ExpectThumbsUpAsync(w.Alice, "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip));
+            await w.ExpectTextAsync(w.Alice, "*add arsiv", "Added 2 sounds.", new FakeAttachment("pack.7z", Samples.SevenZip));
             Check.That(await w.TrackAsync("seven one") is not null && await w.TrackAsync("seven two") is not null, "A track from the archive is missing.");
             await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
             File.WriteAllText(w.InBotFolder("res/seven one.wav"), "original");
-            await w.ExpectThumbsUpAsync(w.Alice, "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip));
+            await w.ExpectTextAsync(w.Alice, "*add arsiv", "Added 1 sound.", new FakeAttachment("pack.7z", Samples.SevenZip));
             Check.That(await w.TrackAsync("seven two") is not null, "The new track from the second archive is missing.");
             Check.Equal(1L, await w.Database.Tracks.CountDocumentsAsync(new BsonDocument("Name", "seven one")), "Tracks named 'seven one'");
             Check.Equal("original", File.ReadAllText(w.InBotFolder("res/seven one.wav")), "The existing track's file");
@@ -575,6 +575,8 @@ public static class Scenarios
             await w.ExpectTextAsync(w.Owner, "*setting get deneme", "does not exist");
         }),
 
+        ..ChatScenarios.All,
+
         // Web API
         ("api: needs a login", async w =>
         {
@@ -720,6 +722,8 @@ public static class Scenarios
             Check.That(document["paths"] is JsonObject { Count: > 10 }, "The Swagger document has hardly any paths.");
         }),
 
+        ..WebScenarios.All,
+
         // Going down and coming back
         ("connection: works again after the gateway connection drops", async w =>
         {
@@ -779,7 +783,9 @@ public static class Scenarios
             await w.Discord.MoveAsync(w.Alice, w.Home, null);
             await w.SettleAsync();
             Check.That(await w.PointsAsync(w.Alice) >= 1, "Alice was in voice when the bot started, but earned nothing.");
-        })
+        }),
+
+        ..Extras
     ];
 
     private static async Task PlaysAsync(World w, FakeUser user, string command, string expected)
@@ -811,7 +817,7 @@ public static class Scenarios
         await Wait.UntilAsync("the listener to leave", () => w.Listener.Joined is null);
     }
 
-    private static async Task LeaveIfJoinedAsync(World w)
+    internal static async Task LeaveIfJoinedAsync(World w)
     {
         if (w.Home.VoiceChannelOfUser.ContainsKey(FakeDiscord.Bot.Id))
         {

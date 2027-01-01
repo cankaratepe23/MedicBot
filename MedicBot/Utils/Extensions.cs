@@ -16,6 +16,12 @@ public static class Extensions
         await message.CreateReactionAsync(DiscordEmoji.FromUnicode(Constants.ThumbsUpUnicode));
     }
 
+    /// <summary>For texts with something in them that a person typed: it must not notify anyone.</summary>
+    public static async Task RespondWithoutPingAsync(this CommandContext ctx, string text)
+    {
+        await ctx.RespondAsync(new DiscordMessageBuilder().WithContent(text).WithAllowedMentions(Mentions.None));
+    }
+
     /// <summary>
     ///     Downloads a file, and stops when it gets larger than <see cref="Constants.MaxDownloadBytes" />, or takes
     ///     longer than two minutes, so that a wrong or hostile link can't fill the disk or hang forever.
@@ -136,14 +142,17 @@ public static class Extensions
         {
             Id = audioTrack.Id.ToString(),
             Name = audioTrack.Name,
-            Aliases = audioTrack.Aliases,
-            Tags = audioTrack.Tags
+            Aliases = audioTrack.Aliases ?? [],
+            Tags = audioTrack.Tags ?? [],
+            IsGlobal = audioTrack.IsGlobal
         };
     }
 
-    public static AudioTrackDto Enrich(this AudioTrackDto audioTrackDto, bool isFavorite)
+    public static AudioTrackDto Enrich(this AudioTrackDto audioTrackDto, bool isFavorite, bool canEdit, bool canDelete)
     {
         audioTrackDto.IsFavorite = isFavorite;
+        audioTrackDto.CanEdit = canEdit;
+        audioTrackDto.CanDelete = canDelete;
         return audioTrackDto;
     }
 

@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
@@ -16,12 +17,10 @@ using MedicBot.Utils;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Serilog;
-using SharpCompress.Archives.SevenZip;
-using SharpCompress.Readers;
 
 namespace MedicBot.Manager;
 
-public class AudioManager : IAudioManager
+public partial class AudioManager : IAudioManager
 {
     private readonly DiscordClient _client;
     private readonly IHubContext<PlaybackHub, IPlaybackClient> _hubContext;
@@ -30,6 +29,8 @@ public class AudioManager : IAudioManager
     private readonly IAudioPlaybackLogRepository _audioPlaybackLogRepository;
     private readonly ISettingsRepository _settingsRepository;
     private readonly IUserManager _userManager;
+    private readonly IShareRepository _shareRepository;
+    private readonly ISoundFileManager _soundFileManager;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly AudioServiceOptions _lavalinkOptions;
     private readonly string _audioTracksPath;
@@ -45,6 +46,8 @@ public class AudioManager : IAudioManager
         IAudioPlaybackLogRepository audioPlaybackLogRepository,
         ISettingsRepository settingsRepository,
         IUserManager userManager,
+        IShareRepository shareRepository,
+        ISoundFileManager soundFileManager,
         IHttpClientFactory httpClientFactory,
         IOptions<AudioServiceOptions> lavalinkOptions)
     {
@@ -55,21 +58,24 @@ public class AudioManager : IAudioManager
         _audioPlaybackLogRepository = audioPlaybackLogRepository;
         _settingsRepository = settingsRepository;
         _userManager = userManager;
+        _shareRepository = shareRepository;
+        _soundFileManager = soundFileManager;
         _httpClientFactory = httpClientFactory;
         _lavalinkOptions = lavalinkOptions.Value;
         _audioTracksPath = Constants.AudioTracksPath;
         _tempFilesPath = Constants.TempFilesPath;
     }
 
-    public async Task AddAsync(string audioName, ulong userId, string url)
+    public async Task<ArchiveSummary?> AddAsync(string audioName, ulong userId, string url)
     {
-        if (!audioName.IsValidFileName())
-        {
-            Log.Warning("{Filename} has invalid characters", audioName);
-            throw new ArgumentException($"Filename: {audioName} has invalid characters.");
-        }
+        audioName = TrackText.CleanName(audioName);
 
         var parsedUrl = new Uri(url);
+
+        if (ArchiveFile.GetExtension(parsedUrl.AbsolutePath) is { } archiveExtension)
+        {
+            return await AddArchiveAsync(url, archiveExtension, userId);
+        }
 
         var fileExtension = Path.GetExtension(parsedUrl.AbsolutePath);
 
@@ -80,82 +86,22 @@ public class AudioManager : IAudioManager
                 "The file you sent has no extension. Please add a valid extension to the file before sending it.");
         }
 
-        if (_audioRepository.NameExists(audioName))
-        {
-            Log.Warning("An AudioTrack with the name {AudioName} already exists", audioName);
-            throw new AudioTrackExistsException($"An AudioTrack with the name {audioName} already exists.");
-        }
+        ThrowIfNameTaken(audioName, []);
 
         Log.Information("Detected file extension: {FileExtension}", fileExtension);
-        if (fileExtension.ToLowerInvariant() == ".7z")
-        {
-            await AddArchiveAsync(url, userId);
-            return;
-        }
-
-        var filePath = GetFreeTrackPath(audioName + fileExtension);
-        await DownloadAsync(url, filePath);
-        _audioRepository.Add(new AudioTrack(audioName, filePath, userId));
-    }
-
-    private async Task AddArchiveAsync(string url, ulong userId)
-    {
-        // A generated name, never the one the user typed: everything in this folder is deleted below.
-        var workPath = string.Join('/', _tempFilesPath, $"import-{Guid.NewGuid():N}");
-        var archivePath = workPath + ".7z";
+        var tempPath = GetNewTempPath("add");
         try
         {
-            await DownloadAsync(url, archivePath);
-            Log.Information("Extracting 7z...");
-            Directory.CreateDirectory(workPath);
-            using (var archive = SevenZipArchive.OpenArchive(archivePath))
-            {
-                // A tiny archive can contain far more than the disk can hold.
-                if (archive.Entries.Sum(entry => entry.Size) > Constants.MaxExtractedBytes)
-                {
-                    throw new ArgumentException(
-                        $"The files in the archive are too large. The limit is {Constants.MaxExtractedBytes / 1024 / 1024} MB.");
-                }
-
-                using var reader = archive.ExtractAllEntries();
-                reader.WriteAllToDirectory(workPath);
-            }
-
-            var files = Directory.GetFiles(workPath, "*", SearchOption.AllDirectories);
-            var added = 0;
-            foreach (var file in files)
-            {
-                var newAudioName = Path.GetFileNameWithoutExtension(file);
-                if (_audioRepository.NameExists(newAudioName))
-                {
-                    Log.Warning("An AudioTrack with the name {AudioName} already exists", newAudioName);
-                    Log.Warning("Skipping adding track with name {AudioName}", newAudioName);
-                    continue;
-                }
-
-                Log.Information("Adding {AudioTrackName}", newAudioName);
-                var newFilePath = GetFreeTrackPath(Path.GetFileName(file));
-                File.Move(file, newFilePath);
-                _audioRepository.Add(new AudioTrack(newAudioName, newFilePath, userId));
-                added++;
-            }
-
-            if (added == 0)
-            {
-                throw new ArgumentException(files.Length == 0
-                    ? "The archive has no files in it."
-                    : "Nothing was added: tracks with these names already exist.");
-            }
+            await DownloadAsync(url, tempPath);
+            await SaveNewAsync(new AudioTrack(audioName, "", userId), tempPath, fileExtension);
         }
         finally
         {
-            if (Directory.Exists(workPath))
-            {
-                Directory.Delete(workPath, true);
-            }
-
-            File.Delete(archivePath);
+            File.Delete(tempPath);
         }
+
+        _hubContext.NotifyTracksChanged();
+        return null;
     }
 
     private async Task DownloadAsync(string url, string filePath)
@@ -181,6 +127,12 @@ public class AudioManager : IAudioManager
     /// </summary>
     private string GetFreeTrackPath(string fileName)
     {
+        // File systems count bytes, and a name can have several for each character.
+        if (Encoding.UTF8.GetByteCount(fileName) > 200)
+        {
+            fileName = "track" + Path.GetExtension(fileName);
+        }
+
         var path = string.Join('/', _audioTracksPath, fileName);
         return File.Exists(path)
             ? string.Join('/', _audioTracksPath,
@@ -188,15 +140,24 @@ public class AudioManager : IAudioManager
             : path;
     }
 
-    public void AddTag(AudioTrack audioTrack, string tagName)
+    public async Task<string> AddTagAsync(AudioTrack audioTrack, string tagName)
     {
-        if (audioTrack.Tags.Contains(tagName))
+        var tags = TrackText.CleanTags([tagName]);
+        if (tags.Count == 0)
         {
-            return;
+            throw new ArgumentException("The tag is invalid, because it is empty.");
         }
 
-        audioTrack.Tags.Add(tagName);
-        _audioRepository.Update(audioTrack);
+        if (audioTrack.Tags.Contains(tags[0]))
+        {
+            return tags[0];
+        }
+
+        // The track was loaded before the question for the tag, so it can have changed since.
+        var changed = await ChangeDetailsAsync(audioTrack.Id,
+            current => (current.Name, current.Aliases ?? [], (current.Tags ?? []).Union(tags).ToList()));
+        audioTrack.Tags = changed.Tags;
+        return tags[0];
     }
 
     public async Task DeleteAsync(string audioName, ulong userId)
@@ -208,7 +169,12 @@ public class AudioManager : IAudioManager
             throw new AudioTrackNotFoundException($"No track was found with name: {audioName}");
         }
 
-        if (audioTrack.OwnerId != userId && _client.CurrentUser.Id != userId)
+        await DeleteAsync(audioTrack, userId);
+    }
+
+    private async Task DeleteAsync(AudioTrack audioTrack, ulong userId)
+    {
+        if (!CanDelete(audioTrack, userId))
         {
             Log.Warning("A non-owner or non-admin user {UserId} attempted deleting the following track: {@AudioTrack}",
                 userId, audioTrack);
@@ -222,7 +188,10 @@ public class AudioManager : IAudioManager
         }
 
         _audioRepository.Delete(audioTrack.Id);
+        _lastDelete = DateTime.UtcNow;
+        _hubContext.NotifyTracksChanged();
         File.Delete(audioTrack.Path);
+        await _shareRepository.DeleteByTrackAsync(audioTrack.Id);
     }
 
     public async Task<IEnumerable<AudioTrack>> FindAsync(string searchQuery, long limit = 10, DiscordGuild? guild = null, ulong? userId = null)
@@ -281,7 +250,8 @@ public class AudioManager : IAudioManager
             return DateTimeOffset.UtcNow;
         }
 
-        return (DateTimeOffset) latestModifiedTrack.LastModifiedAt;
+        var latest = latestModifiedTrack.LastModifiedAt.Value;
+        return latest > _lastDelete ? latest : _lastDelete;
     }
 
     public IEnumerable<AudioTrack>? GetLastPlayedTracks(DiscordGuild guild)
@@ -296,16 +266,7 @@ public class AudioManager : IAudioManager
 
     public IEnumerable<RecentAudioTrack> GetFrequentlyUsedTracks(ulong userId)
     {
-        var recents = _audioPlaybackLogRepository.GetGlobalLog()
-                                                .GroupBy(l => l.AudioTrack.Id)
-                                                .OrderBy(g => g.Count())
-                                                .Take(50)
-                                                .Select(g => new RecentAudioTrack()
-                                                    {
-                                                        AudioTrack = g.First().AudioTrack,
-                                                        Count = g.Count()
-                                                    });
-        return recents;
+        return _audioPlaybackLogRepository.GetMostPlayed(userId, !CanGetNonGlobals(userId), 30);
     }
 
     public IEnumerable<RecentAudioTrack> GetRecentAudioTracks(DiscordUser user)
@@ -315,24 +276,17 @@ public class AudioManager : IAudioManager
 
     public IEnumerable<RecentAudioTrack> GetRecentAudioTracks(ulong userId)
     {
-        var canGetNonGlobals = CanGetNonGlobals(userId);
-        var recents = _audioPlaybackLogRepository.GetGlobalLog()
-                                                .Where(l => canGetNonGlobals || l.AudioTrack.IsGlobal)
-                                                .OrderByDescending(l => l.Timestamp)
-                                                .DistinctBy(l => l.AudioTrack.Id)
-                                                .Take(50)
-                                                .Select(l => new RecentAudioTrack() { AudioTrack = l.AudioTrack, Count = l.Timestamp.Ticks });
-        return recents;
+        return _audioPlaybackLogRepository.GetLastPlayed(!CanGetNonGlobals(userId), 50);
     }
 
     /// <summary>Returns the player of the guild, or null when the bot is not in a voice channel there.</summary>
-    private async Task<LavalinkPlayer?> GetExistingLavalinkConnection(DiscordGuild guild)
+    private async Task<SoundPlayer?> GetExistingLavalinkConnection(DiscordGuild guild)
     {
-        var result = await _audioService.Players.RetrieveAsync(guild.Id, null, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()));
+        var result = await _audioService.Players.RetrieveAsync(guild.Id, null, SoundPlayer.Factory, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()));
         return result.Player;
     }
 
-    private async Task<LavalinkPlayer> GetLavalinkConnection(DiscordGuild guild)
+    private async Task<SoundPlayer> GetLavalinkConnection(DiscordGuild guild)
     {
         var connection = await GetExistingLavalinkConnection(guild);
 
@@ -463,7 +417,7 @@ public class AudioManager : IAudioManager
 
     #region Join
 
-    public async Task<LavalinkPlayer> JoinAsync(DiscordChannel channel)
+    public async Task<SoundPlayer> JoinAsync(DiscordChannel channel)
     {
         if (channel.Type != DiscordChannelType.Voice)
         {
@@ -479,8 +433,9 @@ public class AudioManager : IAudioManager
             channel = alternateChannel;
         }
 
+        using var joining = BeginJoin(channel.Guild.Id);
         // Move, not Join: with Join, a bot that is already in another channel stays there and reports success.
-        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, PlayerFactory.Default, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Move });
+        var result = await _audioService.Players.RetrieveAsync(channel.Guild.Id, channel.Id, SoundPlayer.Factory, Microsoft.Extensions.Options.Options.Create(new LavalinkPlayerOptions()), new PlayerRetrieveOptions { ChannelBehavior = PlayerChannelBehavior.Move });
         var connection = result.Player;
         if (connection == null)
         {
@@ -491,7 +446,7 @@ public class AudioManager : IAudioManager
         return connection;
     }
 
-    public async Task JoinChannelIdAsync(ulong channelId)
+    public async Task JoinChannelIdAsync(ulong channelId, ulong memberId)
     {
         var guild = _client.Guilds.Values.FirstOrDefault(g => g.Channels.ContainsKey(channelId));
         if (guild is null)
@@ -500,13 +455,16 @@ public class AudioManager : IAudioManager
             throw new GuildNotFoundException($"Guild containing a channel with ID: {channelId} not found.");
         }
 
+        await GetMemberAsync(guild, memberId);
         var channel = guild.Channels[channelId];
         await JoinAsync(channel);
     }
 
-    public async Task JoinGuildIdAsync(ulong guildId)
+    public async Task JoinGuildIdAsync(ulong guildId, ulong memberId)
     {
-        await JoinGuildAsync(_client.FindGuild(guildId));
+        var guild = _client.FindGuild(guildId);
+        await GetMemberAsync(guild, memberId);
+        await JoinGuildAsync(guild);
     }
 
     public async Task JoinGuildAsync(DiscordGuild guild)
@@ -537,6 +495,14 @@ public class AudioManager : IAudioManager
     {
         // Not GetLavalinkConnection: that one joins a channel first, only to leave it again.
         var connection = await GetExistingLavalinkConnection(guild);
+        if (connection == null && guild.VoiceStates.ContainsKey(_client.CurrentUser.Id))
+        {
+            // Without Lavalink the bot gets into the channel, but there is no player.
+            await _audioService.DiscordClient.SendVoiceUpdateAsync(guild.Id, null);
+            Log.Information("Voice disconnected from {Guild} without a player", guild);
+            return;
+        }
+
         if (connection == null)
         {
             Log.Warning(Constants.NotConnectedToVoiceLog);
@@ -547,16 +513,19 @@ public class AudioManager : IAudioManager
         Log.Information("Voice disconnected from {Channel}", currentChannel);
     }
 
-    public async Task LeaveAsync(ulong guildId)
+    public async Task LeaveAsync(ulong guildId, ulong memberId)
     {
-        await LeaveAsync(_client.FindGuild(guildId));
+        var guild = _client.FindGuild(guildId);
+        await GetMemberAsync(guild, memberId);
+        await LeaveAsync(guild);
     }
 
     #endregion
 
     #region Play
 
-    public async Task<int> PlayAsync(AudioTrack audioTrack, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null)
+    public async Task<int> PlayAsync(AudioTrack audioTrack, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null,
+        SoundEffect? effect = null)
     {        
         if (!_userManager.CanPlayAudio(member, audioTrack, out var reason))
         {
@@ -580,9 +549,9 @@ public class AudioManager : IAudioManager
         {
         }
 
-        await connection.PlayFileAsync(new FileInfo(audioTrack.Path));
+        await connection.PlayFileAsync(new FileInfo(audioTrack.Path), effect);
         var audioPrice = audioTrack.CalculateAndSetPrice(_settingsRepository);
-        _audioRepository.Update(audioTrack);
+        _audioRepository.UpdatePrice(audioTrack);
         _userManager.DeductPoints(member, audioPrice);
         Log.Information("User {User} has played {AudioTrack} for {AudioPrice}", member, audioTrack, audioPrice);
         var playbackLog = new AudioPlaybackLog()
@@ -596,7 +565,7 @@ public class AudioManager : IAudioManager
         return audioPrice;
     }
 
-    public async Task PlayAsync(Uri audioUrl, DiscordGuild guild, DiscordMember member)
+    public async Task PlayAsync(Uri audioUrl, DiscordGuild guild, DiscordMember member, SoundEffect? effect = null)
     {
         if (_userManager.IsMuted(member))
         {
@@ -614,23 +583,23 @@ public class AudioManager : IAudioManager
             throw new LavalinkLoadFailedException(audioUrl.ToString());
         }
 
-        await connection.PlayAsync(result);
+        await connection.PlayAsync(new TrackReference(result), effect);
     }
 
     public async Task<int> PlayAsync(string audioName, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null,
-        bool searchById = false)
+        bool searchById = false, SoundEffect? effect = null)
     {
         if (Uri.TryCreate(audioName, UriKind.Absolute, out var uriResult))
         {
             if (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps)
             {
-                await PlayAsync(uriResult, guild, member);
+                await PlayAsync(uriResult, guild, member, effect);
                 return -1;
             }
         }
 
         var audioTrack = searchById
-            ? _audioRepository.FindById(audioName)
+            ? _audioRepository.FindById(audioName) is { } found && (found.IsGlobal || CanGetNonGlobals(member.Id, guild)) ? found : null
             : (await FindAsync(audioName, 1, guild)).FirstOrDefault();
         if (audioTrack == null)
         {
@@ -639,26 +608,29 @@ public class AudioManager : IAudioManager
                 $"No track was found with {(searchById ? "ID" : "name")}: {audioName}");
         }
 
-        return await PlayAsync(audioTrack, guild, member, ctx);
+        return await PlayAsync(audioTrack, guild, member, ctx, effect);
     }
 
     public async Task<int> PlayAsync(string audioNameOrId, ulong guildId, ulong memberId,
-        bool searchById = false)
+        bool searchById = false, SoundEffect? effect = null)
     {
         var guild = _client.FindGuild(guildId);
-        DiscordMember member;
+        var member = await GetMemberAsync(guild, memberId);
+        return await PlayAsync(audioNameOrId, guild, member, searchById: searchById, effect: effect);
+    }
+
+    private static async Task<DiscordMember> GetMemberAsync(DiscordGuild guild, ulong memberId)
+    {
         try
         {
             // Asks Discord if the member is not in the cache, where offline members of large servers can be missing.
-            member = await guild.GetMemberAsync(memberId);
+            return await guild.GetMemberAsync(memberId);
         }
         catch (DSharpPlus.Exceptions.NotFoundException)
         {
-            Log.Warning("User {UserId} tried to play in {Guild} without being a member", memberId, guild);
-            throw new UnauthorizedException("You need to be a member of this server to play audio in it.");
+            Log.Warning("User {UserId} tried to use the bot in {Guild} without being a member", memberId, guild);
+            throw new UnauthorizedException("You need to be a member of this server to use the bot in it.");
         }
-
-        return await PlayAsync(audioNameOrId, guild, member, searchById: searchById);
     }
 
     #endregion

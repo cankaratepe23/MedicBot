@@ -12,6 +12,7 @@ return args switch
     ["split", var modelFolder, var wavs, var threshold] => Splitting.Run(modelFolder, wavs, float.Parse(threshold, System.Globalization.CultureInfo.InvariantCulture)),
     ["chain", var modelFolder, var names, var jobs, var wavs, var seconds] => Chain.RunAsync(modelFolder, names, jobs, wavs, int.Parse(seconds)).GetAwaiter().GetResult(),
     ["live", var channelId, var modelFolder, var seconds, .. var wavs] => Live.RunAsync(ulong.Parse(channelId), modelFolder, int.Parse(seconds), wavs).GetAwaiter().GetResult(),
+    ["try", var channelId, var modelFolder, var names, var seconds] => Live.TryAsync(ulong.Parse(channelId), modelFolder, names, int.Parse(seconds)).GetAwaiter().GetResult(),
     ["listener", var channelId, var speakerId, var modelFolder, var seconds] => Live.RunProgramAsync(ulong.Parse(channelId), ulong.Parse(speakerId), modelFolder, int.Parse(seconds)).GetAwaiter().GetResult(),
     _ => Usage()
 };
@@ -35,6 +36,9 @@ static int Usage()
                                        Everything between Discord and the decision to play, in real time, with 8 people speaking
                       live <channel id> <model folder> <seconds> [wav files to speak]...
                                        Joins a test channel with the test bot, prints what it hears from everyone, and speaks
+                      try <channel id> <model folder> <folder with track names> <seconds>
+                                       For trying the voice commands yourself: joins a test channel, prints what it understands and
+                                       which track MedicBot would play. Plays nothing and saves nothing
                       listener <channel id> <id of the speaker> <model folder> <seconds>
                                        The same with the real listener program, started like MedicBot starts it, for one speaker
                       """);
