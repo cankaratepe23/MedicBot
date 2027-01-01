@@ -370,7 +370,7 @@ public class AudioManager : IAudioManager
         var stopwatch = Stopwatch.StartNew();
         while (!player.ConnectionState.IsConnected && stopwatch.ElapsedMilliseconds < maxWaitMs)
         {
-            await Task.Delay(100);
+            await Task.Delay(25);
         }
 
         // Logged either way, to tune join_play_wait_ms: Lavalink only refreshes IsConnected with its player updates.

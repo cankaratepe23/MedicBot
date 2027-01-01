@@ -60,22 +60,19 @@ public class SettingsRepository : ISettingsRepository
 
     public void Set(string key, object value, bool includeHidden = false)
     {
-        var botSetting = Get(key, includeHidden);
+        if (!includeHidden && Constants.HiddenSettingsKeys.Contains(key))
+        {
+            throw new InvalidOperationException($"The setting {key} can't be changed here.");
+        }
+
         if (Constants.IntegerSettingKeys.Contains(key))
         {
             value = Convert.ToInt32(value);
         }
 
-        if (botSetting == null)
-        {
-            botSetting = new BotSetting(key, value);
-        }
-        else
-        {
-            botSetting.Value = value;
-        }
-
-        _collection.ReplaceOne(s => s.Key == botSetting.Key, botSetting, new ReplaceOptions {IsUpsert = true});
+        // An update, because replacing with upsert stored new settings with the ID null, so only one could ever be added.
+        _collection.UpdateOne(s => s.Key == key, Builders<BotSetting>.Update.Set(s => s.Value, value),
+            new UpdateOptions {IsUpsert = true});
     }
 
     private void InitDefault(string key, object value)
