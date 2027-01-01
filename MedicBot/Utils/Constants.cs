@@ -48,6 +48,7 @@ public static class Constants
     public const string PriceIncreasePerUse = "price_increase_per_use";
     public const string PriceDecreasePerMinute = "price_decrease_per_minute";
     public const string PriceMaximum = "price_maximum";
+    public static readonly TimeSpan LoginLifetime = TimeSpan.FromDays(60);
     public const long MaxDownloadBytes = 200 * 1024 * 1024;
     public const long MaxExtractedBytes = 1024L * 1024 * 1024;
     public const string WebUiOrigin = "https://medicbot.comaristan.com";

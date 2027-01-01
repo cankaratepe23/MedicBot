@@ -7,4 +7,6 @@ public class AudioTrackDto
     public List<string>? Aliases { get; set; }
     public List<string>? Tags { get; set; }
     public bool? IsFavorite { get; set; }
+    public bool? CanEdit { get; set; }
+    public bool? CanDelete { get; set; }
 }

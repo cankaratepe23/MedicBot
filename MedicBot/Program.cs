@@ -83,6 +83,8 @@ internal static class Program
         builder.Services.Configure<DiscordOptions>(builder.Configuration.GetSection(DiscordOptions.SectionName));
         builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
         builder.Services.Configure<ListeningOptions>(builder.Configuration.GetSection(ListeningOptions.SectionName));
+        builder.Services.Configure<ShareLinkOptions>(builder.Configuration.GetSection(ShareLinkOptions.SectionName));
+        builder.Services.Configure<UploadOptions>(builder.Configuration.GetSection(UploadOptions.SectionName));
 
         var discordOptions = builder.Configuration.GetSection(DiscordOptions.SectionName).Get<DiscordOptions>();
         if (string.IsNullOrEmpty(discordOptions?.Token))
@@ -130,7 +132,22 @@ internal static class Program
                     return Task.CompletedTask;
                 };
                 options.Cookie.SameSite = SameSiteMode.None;
-                options.Cookie.MaxAge = TimeSpan.FromDays(7);
+                // Both, because the browser forgets the cookie after one of them and the bot refuses it after the other.
+                options.Cookie.MaxAge = Constants.LoginLifetime;
+                options.ExpireTimeSpan = Constants.LoginLifetime;
+                options.SlidingExpiration = true;
+                options.Events.OnCheckSlidingExpiration = context =>
+                {
+                    // By default only in the second half of its life, and then again for as long as the old one. Logins
+                    // from before this change were shorter, so give each one the full time.
+                    if (context.ElapsedTime > TimeSpan.FromDays(1))
+                    {
+                        context.Properties.ExpiresUtc = context.Properties.IssuedUtc + Constants.LoginLifetime;
+                        context.ShouldRenew = true;
+                    }
+
+                    return Task.CompletedTask;
+                };
             })
             .AddJwtBearer(options =>
             {
@@ -228,6 +245,7 @@ internal static class Program
         builder.Services.AddSingleton<IImageRepository, ImageRepository>();
         builder.Services.AddSingleton<IListeningRepository, ListeningRepository>();
         builder.Services.AddSingleton<IRefreshTokenRepository, RefreshTokenRepository>();
+        builder.Services.AddSingleton<IShareRepository, ShareRepository>();
         builder.Services.AddSingleton<IUserFavoritesRepository, UserFavoritesRepository>();
         builder.Services.AddSingleton<IUserMuteRepository, UserMuteRepository>();
         builder.Services.AddSingleton<IUserPointsRepository, UserPointsRepository>();
@@ -243,6 +261,9 @@ internal static class Program
         builder.Services.AddSingleton<IImageManager, ImageManager>();
         builder.Services.AddSingleton<IImportExportManager, ImportExportManager>();
         builder.Services.AddSingleton<IMiscManager, MiscManager>();
+        builder.Services.AddSingleton<ISoundFileManager, SoundFileManager>();
+        builder.Services.AddSingleton<IShareManager, ShareManager>();
+        builder.Services.AddSingleton<IProfileManager, ProfileManager>();
 
         #region Logger Config
 
