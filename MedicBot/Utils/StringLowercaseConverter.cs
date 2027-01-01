@@ -1,5 +1,4 @@
-﻿using System.Globalization;
-using DSharpPlus.CommandsNext;
+﻿using DSharpPlus.CommandsNext;
 using DSharpPlus.CommandsNext.Converters;
 using DSharpPlus.Entities;
 
@@ -14,6 +13,6 @@ public class StringLowercaseConverter : IArgumentConverter<string>
             return Task.FromResult(Optional.FromValue(value));
         }
 
-        return Task.FromResult(Optional.FromValue(value.ToLower(CultureInfo.GetCultureInfo("tr"))));
+        return Task.FromResult(Optional.FromValue(value.ToTurkishLower()));
     }
 }

@@ -1,11 +1,10 @@
 ﻿using System.Net.Http.Headers;
-using System.Security.Authentication;
-using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MedicBot.Manager;
 using MedicBot.Model;
 using MedicBot.Repository;
+using MedicBot.Utils;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -195,8 +194,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK)]
     public IActionResult GenerateTemporaryToken()
     {
-        var userClaim = HttpContext.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier) ?? throw new InvalidCredentialException();
-        var userId = userClaim.Value;
+        var userId = User.GetUserId().ToString();
 
         if (HttpContext.User.HasClaim(c => c.Type == TokenManager.NoNewTokensClaim))
         {

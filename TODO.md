@@ -43,7 +43,7 @@
 - [ ] **API versioning** — Controllers have no version prefix (e.g., `api/v1/`). Add route versioning to avoid breaking clients on future changes.
 - [ ] **Consistent DTO usage** — Some endpoints return domain entities (`AudioTrack`) directly while others use DTOs. Always return DTOs to decouple internal models from API contracts.
 - [ ] **Missing `[ProducesResponseType]` attributes** — Endpoints lack explicit response type declarations. Add them for accurate Swagger documentation.
-- [ ] **Duplicate `GetCurrentUserId()` helper** — Both `AudioController` and `UserController` define identical private `GetCurrentUserId()` methods. Extract to a shared base controller or extension method.
+- [x] **Duplicate `GetCurrentUserId()` helper** — Both `AudioController` and `UserController` define identical private `GetCurrentUserId()` methods. Extract to a shared base controller or extension method.
 
 ## Performance
 

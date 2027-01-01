@@ -46,6 +46,12 @@ public sealed class World : IAsyncDisposable
     public FakeUser Bob { get; private set; } = null!;
     public FakeUser OtherBot { get; private set; } = null!;
 
+    /// <summary>The person with the owner's ID in the bot's constants. Not in any server here.</summary>
+    public FakeUser BotOwner { get; private set; } = null!;
+
+    /// <summary>Environment variables for the bot, from its next start on.</summary>
+    public Dictionary<string, string> BotSettings { get; } = [];
+
     public string FullLog => _earlierLogs + Bot.Log;
 
     public static async Task<World> CreateAsync(TestDatabase database, string botDll, string hooksDll, string sandbox)
@@ -97,8 +103,9 @@ public sealed class World : IAsyncDisposable
         Alice = new FakeUser(100000000000000002, "alice");
         Bob = new FakeUser(100000000000000003, "bob");
         OtherBot = new FakeUser(100000000000000004, "otherbot", true);
+        BotOwner = new FakeUser(ulong.Parse(Regex.Match(constants, @"OwnerId\s*=\s*(\d+)").Groups[1].Value), "botowner");
         Discord.ApplicationOwner = Owner;
-        Discord.Users.AddRange([Owner, Alice, Bob, OtherBot]);
+        Discord.Users.AddRange([Owner, Alice, Bob, OtherBot, BotOwner]);
 
         Home = new FakeGuild(whitelisted, "Home");
         Home.Members.AddRange([Owner, FakeDiscord.Bot, Alice, Bob, OtherBot]);
@@ -127,7 +134,7 @@ public sealed class World : IAsyncDisposable
             await Bot.DisposeAsync();
         }
 
-        Bot = BotProcess.Start(_botDll, _hooksDll, folder, Discord.BaseUrl, Database);
+        Bot = BotProcess.Start(_botDll, _hooksDll, folder, Discord.BaseUrl, Database, BotSettings);
         try
         {
             await Wait.UntilAsync("the bot to start", () =>

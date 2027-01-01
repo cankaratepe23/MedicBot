@@ -6,11 +6,26 @@ namespace MedicBot.Manager;
 
 public interface IAudioManager
 {
-    Task AddAsync(string audioName, ulong userId, string url);
-    void AddTag(AudioTrack audioTrack, string tagName);
+    /// <summary>Returns what happened to the files of an archive, or null for a single sound.</summary>
+    Task<ArchiveSummary?> AddAsync(string audioName, ulong userId, string url);
+
+    /// <summary>Adds an uploaded file. It can be moved away from <paramref name="filePath" />.</summary>
+    Task<AudioTrack> AddFileAsync(string filePath, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, ulong userId);
+    Task<AudioTrack> ChangeDetailsAsync(string id, string? name, IEnumerable<string?>? aliases, IEnumerable<string?>? tags, ulong userId);
+
+    /// <summary>Returns the tag as it is stored.</summary>
+    Task<string> AddTagAsync(AudioTrack audioTrack, string tagName);
     Task DeleteAsync(string audioName, ulong userId);
+    Task DeleteByIdAsync(string id, ulong userId);
+    bool CanAdd(ulong userId);
+    void ThrowIfCantAdd(ulong userId);
+    bool CanEdit(AudioTrack track, ulong userId);
+    bool CanDelete(AudioTrack track, ulong userId);
     Task<IEnumerable<AudioTrack>> FindAsync(string searchQuery, long limit = 10, DiscordGuild? guild = null, ulong? userId = null);
     AudioTrack? FindById(string id);
+
+    /// <summary>Returns null too if this person may not see the track.</summary>
+    AudioTrack? FindVisibleById(string id, ulong userId);
     IEnumerable<AudioTrack> GetNewTracksAsync(long limit = 10);
     DateTimeOffset GetLatestUpdateTime();
     IEnumerable<AudioTrack>? GetLastPlayedTracks(DiscordGuild guild);
@@ -19,11 +34,11 @@ public interface IAudioManager
     IEnumerable<RecentAudioTrack> GetRecentAudioTracks(DiscordUser user);
     IEnumerable<RecentAudioTrack> GetFrequentlyUsedTracks(DiscordUser user);
     Task<Lavalink4NET.Players.LavalinkPlayer> JoinAsync(DiscordChannel channel);
-    Task JoinChannelIdAsync(ulong channelId);
-    Task JoinGuildIdAsync(ulong guildId);
+    Task JoinChannelIdAsync(ulong channelId, ulong memberId);
+    Task JoinGuildIdAsync(ulong guildId, ulong memberId);
     Task JoinGuildAsync(DiscordGuild guild);
     Task LeaveAsync(DiscordGuild guild);
-    Task LeaveAsync(ulong guildId);
+    Task LeaveAsync(ulong guildId, ulong memberId);
     Task<int> PlayAsync(AudioTrack audioTrack, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null);
     Task PlayAsync(Uri audioUrl, DiscordGuild guild, DiscordMember member);
     Task<int> PlayAsync(string audioName, DiscordGuild guild, DiscordMember member, CommandContext? ctx = null, bool searchById = false);

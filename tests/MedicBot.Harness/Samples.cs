@@ -8,9 +8,9 @@ public static class Samples
 {
     /// <summary>A 7z archive with "seven one.wav" and "seven two.wav".</summary>
     public static readonly byte[] SevenZip = Convert.FromBase64String(
-        "N3q8ryccAASwpc6ykwAAAAAAAAAhAAAAAAAAAAFihangACsAIF0AKRJE6sscEwDwQ/pFeu2z0Qd21lxmKCbK31iWU5iXCgAAAACBMweuD9CHwjyfP0dBBA9xDP5n" +
-        "i0I0VCarID5ljNlPMH6PQ76fcbIxEXqXAExweHNhjsJDwSsghJ8pE/8+utnyqOz1eFdDY1o747Ru97ivcSWdMzjhR0218/121COn1p1goVr6btg/dqUXBigBCWsA" +
-        "BwsBAAEjAwEBBV0AEAAADICOCgH/aMiCAAA=");
+        "N3q8ryccAATLdSJNvgAAAAAAAAAhAAAAAAAAAIVaB/DgDNcASDgAKRJbhNIGhfVdO89S3IQyAa70bOPZQbn2eBwPsfzEK+shBEs1bo14o/IJcyZ11pWPgIJs/0GvUFmO" +
+        "7nHQD7Q6AkjAlA7WFlX6AAAAgTMHrg/SwW/9QLuUZBziaOwplCzFCCc+NXSVUCbLzke5HGCILi8P3WWXll8BMoD5GKF+j//QLJ0uVCjxfLrc1qkJ79c9VIJYOgbzA2fc" +
+        "Cg7V/SQHhOlw7Y1dKISCyzB9uulo58LpNyanScCbFwZQAQluAAcLAQABIwMBAQVdABAAAAyAngoBp7KEQgAA");
 
     /// <summary>A small 7z archive with a file of 1.1 GB, which is all zeros.</summary>
     public static readonly byte[] HugeSevenZip = Convert.FromBase64String(
@@ -29,6 +29,19 @@ public static class Samples
         "FBWSZTWTYaxwsA6l5AAMAAAAggADCATUZBKSNSCUkcxQVkmU1k2GscLAOpeQADAAAAIIAAwgE1GQSkjUglJHMUFZJlNZNhrHCwDqXkAAwAAACCAAMIBNRkEpI1IJ" +
         "SRzFBWSZTWcewPigAotpAAOAAAAggACClNBmMSlITYkpSE8XckU4UJCeM/phAQQGAAEJhMYABwsBAAEDBAICDPAAAMBEAAgKAcAPr+cAAAUBEREAYgBpAGcALgB3" +
         "AGEAdgAAABQKAQBNWfu7LZrdARIKAQCnw+i6LZrdARMKAQBNWfu7LZrdARUGAQAggLaBAAA=");
+
+    /// <summary>The same with the file renamed to "._g.wav", which looks like what a Mac adds to archives.</summary>
+    public static byte[] HugeJunkSevenZip()
+    {
+        var archive = HugeSevenZip.ToArray();
+        System.Text.Encoding.Unicode.GetBytes("._g.wav").CopyTo(archive, archive.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes("big.wav")));
+        // The checksum of the list of files at the end, and then the one of the start, which contains the first.
+        var listStart = 32 + (int)BinaryPrimitives.ReadInt64LittleEndian(archive.AsSpan(12));
+        var listLength = (int)BinaryPrimitives.ReadInt64LittleEndian(archive.AsSpan(20));
+        BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(28), Crc(archive[listStart..(listStart + listLength)]));
+        BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(8), Crc(archive[12..32]));
+        return archive;
+    }
 
     /// <summary>A tenth of a second of a 440 Hz tone.</summary>
     public static byte[] Wav()
@@ -96,7 +109,7 @@ public static class Samples
         png.Write(number);
     }
 
-    private static uint Crc(byte[] data)
+    internal static uint Crc(byte[] data)
     {
         var crc = 0xFFFFFFFF;
         foreach (var value in data)
