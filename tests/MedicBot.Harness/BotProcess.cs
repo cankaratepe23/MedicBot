@@ -67,6 +67,9 @@ public sealed class BotProcess : IAsyncDisposable
         start.Environment["MedicBot_Auth__JwtSecret"] = JwtSecret;
         start.Environment["MedicBot_MongoDb__ConnectionString"] = database.ConnectionString;
         start.Environment["MedicBot_MongoDb__Database"] = database.Name;
+        start.Environment["MedicBot_Listening__Program"] = "dotnet";
+        start.Environment["MedicBot_Listening__Arguments"] = $"\"{typeof(BotProcess).Assembly.Location}\" {FakeListener.Argument} {harnessUrl}";
+        start.Environment["MedicBot_Listening__Token"] = FakeListener.Token;
 
         var bot = new BotProcess(new Process { StartInfo = start }, folder, url);
         bot._process.OutputDataReceived += (_, e) => bot.Append(e.Data);

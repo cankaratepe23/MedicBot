@@ -34,6 +34,134 @@ public static class Scenarios
             Check.That(!w.Bot.HasExited, "A normal user could shut the bot down.");
         }),
 
+        // Voice commands
+        ("listen: nobody is listened to until the server and the person agree", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await w.ExpectTextAsync(w.Alice, "*listen", "**off** in this server");
+            await w.ExpectTextAsync(w.Alice, "*listen on", "permission");
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+            await w.ExpectThumbsUpAsync(w.Owner, "*listen on");
+            await Task.Delay(1500);
+            Check.That(w.Listener.Joined is null, "The listener joined although nobody agreed to it.");
+            await w.ExpectTextAsync(w.Alice, "*listen me", "I listen to you");
+            await Wait.UntilAsync("the listener to join", () => w.Listener.Joined == World.Voice, 15);
+            Check.Equal(w.Alice.Id.ToString(), string.Join(",", w.Listener.Speakers), "People who are listened to");
+            await Task.Delay(200);
+            await w.ExpectTextAsync(w.Alice, "*listen", "listening now");
+            await w.ExpectThumbsUpAsync(w.Alice, "*listen forget");
+            await Wait.UntilAsync("the listener to leave", () => w.Listener.Joined is null);
+        }),
+        ("listen: saying the phrase and a name plays the track, and the speaker pays", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.SetPointsAsync(w.Alice, 100);
+            await w.SetPointsAsync(w.Bob, 100);
+            var started = w.Lavalink.Started.Count;
+            await w.Listener.HearAsync(w.Home, w.Alice, "hey medik hoppala");
+            await Wait.UntilAsync("the track to start", () => w.Lavalink.Started.Count > started);
+            Check.Contains("hoppala", w.Lavalink.Started[started].ToString()!, "Track");
+            await w.PlaysLoggedAsync();
+            // Time in voice can earn a point or two meanwhile.
+            Check.That(await w.PointsAsync(w.Alice) is >= 90 and < 95, "The speaker did not pay 10 points.");
+            Check.That(await w.PointsAsync(w.Bob) >= 100, "Somebody else paid.");
+            // In two pieces, with a mistake in the name.
+            await w.Listener.HearAsync(w.Home, w.Alice, "hey medik");
+            await w.Listener.HearAsync(w.Home, w.Alice, "zurnaa iki");
+            await Wait.UntilAsync("the second track to start", () => w.Lavalink.Started.Count > started + 1);
+            Check.Contains("zurna iki", w.Lavalink.Started[started + 1].ToString()!, "Second track");
+            await w.PlaysLoggedAsync();
+            await StopListeningAsync(w);
+        }),
+        ("listen: normal talk, unknown names and people who did not agree play nothing", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.SetPointsAsync(w.Alice, 100);
+            await w.SetPointsAsync(w.Bob, 100);
+            await w.ExpectSilenceAsync(async () =>
+            {
+                await w.Listener.HearAsync(w.Home, w.Alice, "hoppala");
+                await w.Listener.HearAsync(w.Home, w.Alice, "hey medik bugün hava çok güzel");
+                await w.Listener.HearAsync(w.Home, w.Bob, "hey medik hoppala");
+                await Task.Delay(1000);
+            }, "talk that is not a command");
+            Check.That(!w.Bot.Log.Contains("hava çok güzel"), "The bot wrote what a person said into its log.");
+            await StopListeningAsync(w);
+        }),
+        ("listen: explains what it heard, and why it does not play", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.SetPointsAsync(w.Alice, 0);
+            await w.ExpectTextAsync(w.Alice, "*listen explain", "I will write here");
+            var mark = w.Discord.Mark();
+            await w.Listener.HearAsync(w.Home, w.Alice, "hey medik hoppala");
+            await Wait.UntilAsync("the explanation", () => w.Discord.ActionsSince(mark).Any(a => a.Text.Contains("I heard: `hoppala`") && a.Text.Contains("enough points")));
+            await w.ExpectTextAsync(w.Alice, "*listen explain", "stopped");
+            await StopListeningAsync(w);
+        }),
+        ("listen: a command that is still open does nothing after the person withdraws", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.SetPointsAsync(w.Alice, 100);
+            await w.ExpectTextAsync(w.Alice, "*listen explain", "I will write here");
+            var started = w.Lavalink.Started.Count;
+            // Not a perfect match, and the person goes on speaking, so the bot waits.
+            await w.Listener.HearAsync(w.Home, w.Alice, "hey medik hopala");
+            w.Listener.StartSpeaking(w.Home, w.Alice);
+            await Task.Delay(200);
+            await w.ExpectThumbsUpAsync(w.Alice, "*listen forget");
+            var mark = w.Discord.Mark();
+            await Task.Delay(1500);
+            Check.Equal(started, w.Lavalink.Started.Count, "Tracks started");
+            Check.Equal(0, w.Discord.ActionsSince(mark).Count(), "Messages after the person withdrew");
+            await StopListeningAsync(w);
+        }),
+        ("listen: tries again when the listener could not join", async w =>
+        {
+            w.Listener.RefuseNextJoin = true;
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+            await w.ExpectThumbsUpAsync(w.Owner, "*listen on");
+            await w.ExpectTextAsync(w.Alice, "*listen me", "I listen to you");
+            await Wait.UntilAsync("the refused join", () => !w.Listener.RefuseNextJoin, 15);
+            await Task.Delay(1500);
+            Check.That(w.Listener.Joined is null, "The bot asked again at once.");
+            // The person gives up before the next try. The account may be stuck in the channel, so it must be told to leave.
+            var leaves = w.Listener.Leaves;
+            await w.ExpectThumbsUpAsync(w.Alice, "*listen forget");
+            await Wait.UntilAsync("the request to leave", () => w.Listener.Leaves > leaves);
+            await w.ExpectThumbsUpAsync(w.Owner, "*listen off");
+        }),
+        ("listen: a crash of the listener does not stop the bot, and it comes back", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.SetPointsAsync(w.Alice, 100);
+            w.Listener.Crash();
+            await w.PlayAsync(w.Alice, "*play hoppala");
+            await Wait.UntilAsync("the listener to come back", () => w.Listener.Joined == World.Voice, 15);
+            await w.PlaysLoggedAsync();
+            await StopListeningAsync(w);
+        }),
+        ("listen: the listener gets its own token and none of the bot's secrets", async w =>
+        {
+            await ListenToAliceAsync(w);
+            Check.Equal(FakeListener.Token, w.Listener.ReceivedToken, "Token of the listener");
+            Check.Equal("", string.Join(",", w.Listener.Secrets), "Secrets the listener can see");
+            await StopListeningAsync(w);
+        }),
+        ("listen: the listener follows the bot to another channel, and leaves with it", async w =>
+        {
+            await ListenToAliceAsync(w);
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.SecondVoice);
+            await Wait.UntilAsync("the listener to leave", () => w.Listener.Joined is null);
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.SecondVoice}>");
+            await Wait.UntilAsync("the listener to follow", () => w.Listener.Joined == World.SecondVoice);
+            await w.Discord.SayAsync(w.Alice, World.Text, "*leave");
+            await Wait.UntilAsync("the listener to leave too", () => w.Listener.Joined is null);
+            await StopListeningAsync(w);
+        }),
+
         // Joining and leaving
         ("voice: joins the busiest channel, then leaves", async w =>
         {
@@ -49,6 +177,32 @@ public static class Scenarios
         {
             await LeaveIfJoinedAsync(w);
             await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+            await BotIsInAsync(w, World.Voice);
+        }),
+        ("voice: moves when it is asked to join another channel", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+            await BotIsInAsync(w, World.Voice);
+            await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.SecondVoice}>");
+            await BotIsInAsync(w, World.SecondVoice);
+            await w.PlayAsync(w.Alice, "*play zurna iki");
+        }),
+        ("voice: join without a channel does not leave people for a channel that is just as busy", async w =>
+        {
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.SecondVoice);
+            foreach (var channel in new[] { World.Voice, World.SecondVoice })
+            {
+                await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{channel}>");
+                await BotIsInAsync(w, channel);
+                await w.ExpectThumbsUpAsync(w.Alice, "*join");
+                await Task.Delay(300);
+                await BotIsInAsync(w, channel);
+            }
+
+            await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+            await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+            await w.ExpectThumbsUpAsync(w.Alice, "*join");
             await BotIsInAsync(w, World.Voice);
         }),
         ("voice: leave without being in a channel says so and does not join", async w =>
@@ -638,6 +792,23 @@ public static class Scenarios
     {
         return Wait.UntilAsync(channel is null ? "the bot to leave voice" : $"the bot to join channel {channel}",
             () => (w.Home.VoiceChannelOfUser.TryGetValue(FakeDiscord.Bot.Id, out var current) ? current : (ulong?)null) == channel);
+    }
+
+    private static async Task ListenToAliceAsync(World w)
+    {
+        await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
+        await w.Discord.MoveAsync(w.Bob, w.Home, World.Voice);
+        await w.ExpectThumbsUpAsync(w.Alice, $"*join <#{World.Voice}>");
+        await w.ExpectThumbsUpAsync(w.Owner, "*listen on");
+        await w.ExpectTextAsync(w.Alice, "*listen me", "I listen to you");
+        await Wait.UntilAsync("the listener to join", () => w.Listener.Joined == World.Voice, 15);
+    }
+
+    private static async Task StopListeningAsync(World w)
+    {
+        await w.ExpectThumbsUpAsync(w.Alice, "*listen forget");
+        await w.ExpectThumbsUpAsync(w.Owner, "*listen off");
+        await Wait.UntilAsync("the listener to leave", () => w.Listener.Joined is null);
     }
 
     private static async Task LeaveIfJoinedAsync(World w)

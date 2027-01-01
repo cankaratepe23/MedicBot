@@ -32,6 +32,7 @@ public sealed class World : IAsyncDisposable
     public TestDatabase Database { get; }
     public FakeDiscord Discord { get; } = new();
     public FakeLavalink Lavalink { get; } = new();
+    public FakeListener Listener { get; } = new();
     public BotProcess Bot { get; private set; } = null!;
 
     /// <summary>The server that may play every track, and one that may only play global tracks.</summary>
@@ -79,6 +80,8 @@ public sealed class World : IAsyncDisposable
         _servers.Map("/api/v10/{**path}", (HttpRequest request, string path) => Discord.HandleRestAsync(request, path));
         _servers.Map("/attachments/{**path}", (HttpRequest request) => Discord.HandleCdn(request));
         _servers.Map("/version", () => "4.2.0");
+        _servers.MapPost("/listener", (HttpRequest request) => Listener.HandleRequestAsync(request));
+        _servers.MapGet("/listener", (HttpContext context) => Listener.SendEventsAsync(context));
         _servers.Map("/v4/{**path}", (HttpRequest request, string path) => Lavalink.HandleRestAsync(request, path));
         await _servers.StartAsync();
         Discord.BaseUrl = new Uri(_servers.Urls.First());
