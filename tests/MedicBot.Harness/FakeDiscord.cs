@@ -169,8 +169,17 @@ public sealed class FakeDiscord
 
     #region REST and CDN
 
+    /// <summary>The next calls that get a 503, as in a short Discord outage.</summary>
+    public int FailingCalls;
+
     public async Task<IResult> HandleRestAsync(HttpRequest request, string path)
     {
+        if (Volatile.Read(ref FailingCalls) > 0)
+        {
+            Interlocked.Decrement(ref FailingCalls);
+            return Results.StatusCode(503);
+        }
+
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         switch (request.Method, parts)
         {

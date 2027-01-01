@@ -176,12 +176,36 @@ public static class Scenarios
             await w.ExpectThumbsUpAsync(w.Alice, "*delete yeni ses");
             Check.That(!File.Exists(w.InBotFolder("res/yeni ses.wav")), "The file is still there after *delete.");
         }),
-        ("catalog: a shorter upload replaces a leftover file completely", async w =>
+        ("catalog: an upload never replaces a file that is already there", async w =>
         {
-            File.WriteAllBytes(w.InBotFolder("res/artik.wav"), new byte[50_000]);
-            await w.ExpectThumbsUpAsync(w.Alice, "*add artik", new FakeAttachment("clip.wav", Samples.Wav()));
-            Check.Equal(Samples.Wav().LongLength, new FileInfo(w.InBotFolder("res/artik.wav")).Length, "File size");
-            await w.ExpectThumbsUpAsync(w.Alice, "*delete artik");
+            foreach (var (file, command, attachment, track) in new[]
+                     {
+                         ("res/artik.wav", "*add artik", new FakeAttachment("clip.wav", Samples.Wav()), "artik"),
+                         ("res/seven one.wav", "*add arsiv", new FakeAttachment("pack.7z", Samples.SevenZip), "seven one")
+                     })
+            {
+                File.WriteAllText(w.InBotFolder(file), "another track");
+                await w.ExpectThumbsUpAsync(w.Alice, command, attachment);
+                Check.Equal("another track", File.ReadAllText(w.InBotFolder(file)), $"Content of {file}");
+                var added = w.InBotFolder((await w.TrackAsync(track))!["Path"].AsString);
+                Check.That(added != w.InBotFolder(file) && new FileInfo(added).Length > 0, $"The new sound of '{track}' was not stored.");
+                await w.ExpectThumbsUpAsync(w.Alice, $"*delete {track}");
+                Check.That(File.Exists(w.InBotFolder(file)) && !File.Exists(added), "Deleting the new track removed the wrong file.");
+                File.Delete(w.InBotFolder(file));
+            }
+
+            await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
+        }),
+        ("catalog: names like .. cannot reach other folders", async w =>
+        {
+            var before = Directory.GetFiles(w.InBotFolder("res")).Length;
+            foreach (var name in new[] { "..", "." })
+            {
+                await w.ExpectTextAsync(w.Alice, $"*add {name}", "invalid", new FakeAttachment("pack.7z", Samples.SevenZip));
+            }
+
+            Check.Equal(before, Directory.GetFiles(w.InBotFolder("res")).Length, "Files in res");
+            Check.That(Directory.Exists(w.InBotFolder("img")) && Directory.Exists(w.InBotFolder("temp")), "A folder of the bot is gone.");
         }),
         ("catalog: a 7z archive adds every track, and skips names that exist", async w =>
         {
@@ -193,6 +217,8 @@ public static class Scenarios
             Check.That(await w.TrackAsync("seven two") is not null, "The new track from the second archive is missing.");
             Check.Equal(1L, await w.Database.Tracks.CountDocumentsAsync(new BsonDocument("Name", "seven one")), "Tracks named 'seven one'");
             Check.Equal("original", File.ReadAllText(w.InBotFolder("res/seven one.wav")), "The existing track's file");
+            await w.ExpectTextAsync(w.Alice, "*add arsiv", "already exist", new FakeAttachment("pack.7z", Samples.SevenZip));
+            Check.Equal(0, Directory.GetFileSystemEntries(w.InBotFolder("temp")).Length, "Leftovers in temp");
             await w.ExpectThumbsUpAsync(w.Alice, "*delete seven one");
             await w.ExpectThumbsUpAsync(w.Alice, "*delete seven two");
         }),
@@ -368,9 +394,11 @@ public static class Scenarios
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
             await w.SetPointsAsync(w.Alice, 0);
             using var poor = await w.CallApiAsync(HttpMethod.Get, $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala", w.Alice);
-            Check.That((int)poor.StatusCode is >= 400 and < 500, $"Without enough points the API answered {(int)poor.StatusCode}.");
+            Check.Equal(HttpStatusCode.Forbidden, poor.StatusCode, "Without enough points");
+            Check.That((await poor.Content.ReadAsStringAsync()).Contains("point"), "The answer does not mention points.");
             using var stranger = await w.CallApiAsync(HttpMethod.Get, $"/Audio/Play/{w.Home.Id}?audioNameOrId=hoppala", w.NewUser("stranger"));
-            Check.That((int)stranger.StatusCode is >= 400 and < 500, $"For someone who is not in the server the API answered {(int)stranger.StatusCode}.");
+            Check.Equal(HttpStatusCode.Forbidden, stranger.StatusCode, "For someone who is not in the server");
+            Check.That((await stranger.Content.ReadAsStringAsync()).Contains("member"), "The answer does not mention membership.");
         }),
         ("api: downloads a track, and 304 when it did not change", async w =>
         {
@@ -414,6 +442,19 @@ public static class Scenarios
             await Task.Delay(300);
             await w.Discord.MoveAsync(w.Alice, w.Home, World.Voice);
             await PlaysAsync(w, w.Alice, "*play hoppala", "hoppala");
+        }),
+        ("connection: starts although Discord fails at first, and stops cleanly without Lavalink", async w =>
+        {
+            await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
+            await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(10));
+            w.Discord.FailingCalls = 1;
+            w.Lavalink.IsDown = true;
+            await w.StartBotAsync();
+            Check.Equal(0, w.Discord.FailingCalls, "Failing calls left");
+            await w.ExpectThumbsUpAsync(w.Owner, "*shutdown");
+            Check.Equal(0, await w.Bot.WaitForExitAsync(TimeSpan.FromSeconds(20)) ?? -1, "Exit code without Lavalink");
+            w.Lavalink.IsDown = false;
+            await w.StartBotAsync();
         }),
         ("connection: shutdown ends cleanly, and a restarted bot counts people already in voice", async w =>
         {

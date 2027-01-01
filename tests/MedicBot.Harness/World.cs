@@ -66,7 +66,16 @@ public sealed class World : IAsyncDisposable
         _servers.UseWebSockets();
         _servers.Map("/gateway", async context =>
             await Discord.HandleGatewayAsync(await context.WebSockets.AcceptWebSocketAsync(), (_, _, _) => Task.CompletedTask));
-        _servers.Map("/v4/websocket", async context => await Lavalink.HandleSocketAsync(await context.WebSockets.AcceptWebSocketAsync()));
+        _servers.Map("/v4/websocket", async context =>
+        {
+            if (Lavalink.IsDown)
+            {
+                context.Response.StatusCode = 503;
+                return;
+            }
+
+            await Lavalink.HandleSocketAsync(await context.WebSockets.AcceptWebSocketAsync());
+        });
         _servers.Map("/api/v10/{**path}", (HttpRequest request, string path) => Discord.HandleRestAsync(request, path));
         _servers.Map("/attachments/{**path}", (HttpRequest request) => Discord.HandleCdn(request));
         _servers.Map("/version", () => "4.2.0");
@@ -121,7 +130,7 @@ public sealed class World : IAsyncDisposable
             await Wait.UntilAsync("the bot to start", () =>
             {
                 Check.That(!Bot.HasExited, "The bot stopped while starting.");
-                return Bot.Log.Contains("Started tracking") && Lavalink.IsConnected && Bot.Log.Contains("Application started");
+                return Bot.Log.Contains("Started tracking") && (Lavalink.IsConnected || Lavalink.IsDown) && Bot.Log.Contains("Application started");
             }, 30);
         }
         catch (CheckFailedException e)
@@ -253,9 +262,9 @@ public sealed class World : IAsyncDisposable
         Check.That(answer is { Kind: "reaction", Text: "👍" }, $"'{command}' should get 👍, but the bot answered: {answer.VisibleText}");
     }
 
-    public async Task<string> ExpectTextAsync(FakeUser user, string command, string expected)
+    public async Task<string> ExpectTextAsync(FakeUser user, string command, string expected, params FakeAttachment[] files)
     {
-        var answer = await AskAsync(user, command);
+        var answer = await AskAsync(user, command, files);
         Check.Contains(expected, answer.VisibleText, $"Answer to '{command}'");
         return answer.VisibleText;
     }

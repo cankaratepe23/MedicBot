@@ -17,7 +17,7 @@ docker pull mongodb/mongodb-atlas-local:8.0.28
 
 | Option | Effect |
 |---|---|
-| `--filter <text>` | Runs only the scenarios with this text in their name, for example `--filter images` |
+| `--filter <text>` | Runs only the scenarios with this text in their name, for example `--filter images`. Separate several with commas. Runs with different filters can go at the same time |
 | `--keep-db` | Leaves the database container running, so the next run starts faster |
 | `--no-build` | Uses the bot as it was last built |
 | `--log` | Prints the bot's whole log at the end |
@@ -55,4 +55,4 @@ Add an entry to `Scenarios.cs`. Points, prices, mutes and voice channels are res
 - Real audio: nobody listens to the sound, and there is no real voice connection or DAVE encryption.
 - Differences between the real services and the fakes, for example rate limits and permissions.
 - The production search index. The harness creates its own, based on what the bot's queries need.
-- Logging in to the web UI through Discord.
+- The web UI: logging in through Discord, cookies, CORS, share links and live updates.

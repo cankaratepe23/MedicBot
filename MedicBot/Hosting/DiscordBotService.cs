@@ -1,5 +1,6 @@
 using DSharpPlus;
 using DSharpPlus.CommandsNext;
+using DSharpPlus.Exceptions;
 using DSharpPlus.Interactivity;
 using Serilog;
 
@@ -26,6 +27,24 @@ public sealed class DiscordBotService : IHostedService
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        // v4 retried by itself. Without this, a short Discord outage during a deploy ends the whole process.
+        for (var attempt = 1;; attempt++)
+        {
+            try
+            {
+                // Only these two calls are retried: a second ConnectAsync would handle every event twice.
+                await _client.InitializeAsync();
+                await _client.GetGatewayInfoAsync();
+                break;
+            }
+            catch (Exception e) when (attempt < 5 && e is ServerErrorException or HttpRequestException or TimeoutException)
+            {
+                var delay = TimeSpan.FromSeconds(5 * attempt);
+                Log.Warning(e, "Could not connect to Discord, trying again in {Delay}", delay);
+                await Task.Delay(delay, cancellationToken);
+            }
+        }
+
         await _client.ConnectAsync();
     }
 

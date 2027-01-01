@@ -28,6 +28,9 @@ public sealed class FakeLavalink
     /// <summary>How long the voice connection takes after a join. Real ones need the DAVE handshake.</summary>
     public TimeSpan VoiceConnectDelay { get; set; } = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>Refuses connections, as if Lavalink were not running.</summary>
+    public bool IsDown { get; set; }
+
     public ConcurrentQueue<string> UnknownCalls { get; } = new();
     public bool IsConnected => _socket?.State == WebSocketState.Open;
 

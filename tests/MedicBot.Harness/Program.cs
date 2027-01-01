@@ -44,7 +44,7 @@ var failures = new List<string>();
 var passed = 0;
 foreach (var (name, run) in Scenarios.All)
 {
-    if (filter is not null && !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+    if (filter is not null && !filter.Split(',').Any(f => name.Contains(f.Trim(), StringComparison.OrdinalIgnoreCase)))
     {
         continue;
     }

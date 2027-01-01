@@ -9,7 +9,8 @@ namespace MedicBot.EventHandler;
 /// </summary>
 public sealed class DiscordEventHandler :
     IEventHandler<VoiceStateUpdatedEventArgs>,
-    IEventHandler<GuildDownloadCompletedEventArgs>
+    IEventHandler<GuildDownloadCompletedEventArgs>,
+    IEventHandler<GuildAvailableEventArgs>
 {
     private readonly IVoiceStateHandler _voiceStateHandler;
 
@@ -24,6 +25,16 @@ public sealed class DiscordEventHandler :
     }
 
     public Task HandleEventAsync(DiscordClient sender, GuildDownloadCompletedEventArgs eventArgs)
+    {
+        _voiceStateHandler.StartTracking();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///     Also fires when Discord starts a new session later on, which GuildDownloadCompleted no longer does in v5.
+    ///     People who joined voice in between are picked up here; those already tracked are skipped.
+    /// </summary>
+    public Task HandleEventAsync(DiscordClient sender, GuildAvailableEventArgs eventArgs)
     {
         _voiceStateHandler.StartTracking();
         return Task.CompletedTask;

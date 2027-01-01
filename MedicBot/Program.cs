@@ -273,7 +273,8 @@ internal static class Program
             commands.CommandErrored += LogCommandErrorAsync;
         }, new CommandsNextConfiguration
         {
-            StringPrefixes = Constants.BotPrefixes
+            StringPrefixes = Constants.BotPrefixes,
+            CommandExecutor = new TaskCommandExecutor()
         });
         builder.Services.AddInteractivityExtension(new InteractivityConfiguration
         {
@@ -362,7 +363,17 @@ internal static class Program
 
         // Starts the web app plus the hosted services (Discord client, Lavalink) and runs until shutdown, which
         // disconnects the client through DiscordBotService.StopAsync.
-        await app.RunAsync();
+        var stopping = app.Lifetime.ApplicationStopping;
+        try
+        {
+            await app.RunAsync();
+        }
+        catch (Exception e) when (stopping.IsCancellationRequested &&
+                                  e is OperationCanceledException or AggregateException)
+        {
+            // Lavalink4NET throws this on shutdown when it never reached Lavalink. It is still a normal shutdown.
+            Log.Warning(e, "A service did not stop cleanly");
+        }
     }
 
     // CommandsNext swallows exceptions that a command doesn't catch; log them so failures are visible.

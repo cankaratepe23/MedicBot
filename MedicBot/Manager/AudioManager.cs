@@ -82,39 +82,38 @@ public class AudioManager : IAudioManager
         }
 
         Log.Information("Detected file extension: {FileExtension}", fileExtension);
-        var fileName = audioName + fileExtension;
-        var filePath = fileExtension.ToLowerInvariant() == ".7z"
-            ? string.Join('/', _tempFilesPath, fileName)
-            : string.Join('/', _audioTracksPath, fileName);
-
-        {
-            var httpClient = _httpClientFactory.CreateClient();
-            Log.Information("Downloading: {DownloadUrl}", url);
-            Log.Information("Downloading file to {FilePath}", filePath);
-            await using var stream = await httpClient.GetStreamAsync(url);
-            // File.Create truncates a leftover file with the same name; File.OpenWrite did not.
-            await using var fileStream = File.Create(filePath);
-            await stream.CopyToAsync(fileStream);
-            await fileStream.FlushAsync();
-        }
-
         if (fileExtension.ToLowerInvariant() == ".7z")
         {
-            Log.Information("Extracting 7z...");
-            var filesDirectory = string.Join('/', _tempFilesPath, audioName);
-            Directory.CreateDirectory(filesDirectory);
+            await AddArchiveAsync(url, userId);
+            return;
+        }
 
-            using (var archive = SevenZipArchive.OpenArchive(filePath))
+        var filePath = GetFreeTrackPath(audioName + fileExtension);
+        await DownloadAsync(url, filePath);
+        _audioRepository.Add(new AudioTrack(audioName, filePath, userId));
+    }
+
+    private async Task AddArchiveAsync(string url, ulong userId)
+    {
+        // A generated name, never the one the user typed: everything in this folder is deleted below.
+        var workPath = string.Join('/', _tempFilesPath, $"import-{Guid.NewGuid():N}");
+        var archivePath = workPath + ".7z";
+        try
+        {
+            await DownloadAsync(url, archivePath);
+            Log.Information("Extracting 7z...");
+            Directory.CreateDirectory(workPath);
+            using (var archive = SevenZipArchive.OpenArchive(archivePath))
             using (var reader = archive.ExtractAllEntries())
             {
-                reader.WriteAllToDirectory(filesDirectory);
+                reader.WriteAllToDirectory(workPath);
             }
 
-            foreach (var file in Directory.GetFiles(filesDirectory))
+            var files = Directory.GetFiles(workPath, "*", SearchOption.AllDirectories);
+            var added = 0;
+            foreach (var file in files)
             {
-                var newAudioFileName = Path.GetFileName(file);
-                var newAudioName = Path.GetFileNameWithoutExtension(newAudioFileName);
-                // Checked before the move, so that the file of an existing track is never replaced.
+                var newAudioName = Path.GetFileNameWithoutExtension(file);
                 if (_audioRepository.NameExists(newAudioName))
                 {
                     Log.Warning("An AudioTrack with the name {AudioName} already exists", newAudioName);
@@ -123,19 +122,58 @@ public class AudioManager : IAudioManager
                 }
 
                 Log.Information("Adding {AudioTrackName}", newAudioName);
-                var newFilePath = string.Join('/', _audioTracksPath, newAudioFileName);
-                File.Move(file, newFilePath, true);
+                var newFilePath = GetFreeTrackPath(Path.GetFileName(file));
+                File.Move(file, newFilePath);
                 _audioRepository.Add(new AudioTrack(newAudioName, newFilePath, userId));
+                added++;
             }
 
-            // Otherwise a later archive with the same name would add these files again.
-            Directory.Delete(filesDirectory, true);
-            File.Delete(filePath);
+            if (added == 0)
+            {
+                throw new ArgumentException(files.Length == 0
+                    ? "The archive has no files in it."
+                    : "Nothing was added: tracks with these names already exist.");
+            }
         }
-        else
+        finally
         {
-            _audioRepository.Add(new AudioTrack(audioName, filePath, userId));
+            if (Directory.Exists(workPath))
+            {
+                Directory.Delete(workPath, true);
+            }
+
+            File.Delete(archivePath);
         }
+    }
+
+    private async Task DownloadAsync(string url, string filePath)
+    {
+        Log.Information("Downloading: {DownloadUrl}", url);
+        Log.Information("Downloading file to {FilePath}", filePath);
+        try
+        {
+            await using var stream = await _httpClientFactory.CreateClient().GetStreamAsync(url);
+            await using var fileStream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write);
+            await stream.CopyToAsync(fileStream);
+        }
+        catch
+        {
+            File.Delete(filePath);
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     A path in the tracks folder that is not in use. A track's file name can differ from its name, so a new name
+    ///     does not mean that the file is free, and replacing it would destroy another track's sound.
+    /// </summary>
+    private string GetFreeTrackPath(string fileName)
+    {
+        var path = string.Join('/', _audioTracksPath, fileName);
+        return File.Exists(path)
+            ? string.Join('/', _audioTracksPath,
+                $"{Path.GetFileNameWithoutExtension(fileName)}-{Guid.NewGuid():N}{Path.GetExtension(fileName)}")
+            : path;
     }
 
     public void AddTag(AudioTrack audioTrack, string tagName)
@@ -469,7 +507,7 @@ public class AudioManager : IAudioManager
         if (!audioFile.Exists)
         {
             Log.Warning("File {FilePath} does not exist, cannot play", audioFile.FullName);
-            throw new FileNotFoundException($"File does not exist: {audioFile.FullName}");
+            throw new FileNotFoundException($"The file of {audioTrack.Name} does not exist.");
         }
 
         if (!_lastPlayedTracks.TryGetValue(guild.Id, out Queue<AudioTrack>? value))

@@ -40,8 +40,10 @@ public sealed class TestDatabase : IAsyncDisposable
             throw new InvalidOperationException($"The test database image is missing. Run: docker pull {Image}");
         }
 
+        var started = false;
         if (await DockerAsync("port", Container, "27017/tcp") is null)
         {
+            started = true;
             await DockerAsync("rm", "-f", Container);
             _ = await DockerAsync("run", "-d", "--rm", "--name", Container, "-p", "127.0.0.1::27017", Image)
                 ?? throw new InvalidOperationException("Docker could not start the test database. Is Docker Desktop running?");
@@ -51,7 +53,7 @@ public sealed class TestDatabase : IAsyncDisposable
         var connectionString = $"mongodb://{address}/?directConnection=true";
         var settings = MongoClientSettings.FromConnectionString(connectionString);
         settings.ServerSelectionTimeout = TimeSpan.FromSeconds(3);
-        var database = new TestDatabase(new MongoClient(settings), connectionString, $"harness_{Guid.NewGuid():N}"[..20], keep);
+        var database = new TestDatabase(new MongoClient(settings), connectionString, $"harness_{Guid.NewGuid():N}"[..20], keep || !started);
         await database.CreateSearchIndexesAsync();
         return database;
     }

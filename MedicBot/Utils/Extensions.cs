@@ -22,7 +22,8 @@ public static class Extensions
     /// <returns>True, for strings that don't contain any invalid characters.</returns>
     public static bool IsValidFileName(this string stringToCheck)
     {
-        return !stringToCheck.Any(Constants.InvalidFileNameChars.Contains);
+        // "." and ".." are folders, not file names.
+        return stringToCheck is not ("." or "..") && !stringToCheck.Any(Constants.InvalidFileNameChars.Contains);
     }
 
     public static DiscordChannel? VoiceChannelWithMostNonBotUsers(
