@@ -373,6 +373,10 @@ public static class Scenarios
         {
             await w.ExpectThumbsUpAsync(w.Owner, "*setting set deneme değer");
             await w.ExpectTextAsync(w.Owner, "*setting get deneme", "değer");
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting set ikinci 1");
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting set ikinci 2");
+            await w.ExpectTextAsync(w.Owner, "*setting get ikinci", "value: 2");
+            await w.ExpectThumbsUpAsync(w.Owner, "*setting delete ikinci");
             await w.ExpectTextAsync(w.Owner, "*setting get", "default_score");
             await w.ExpectThumbsUpAsync(w.Owner, "*setting delete deneme");
             await w.ExpectTextAsync(w.Owner, "*setting get deneme", "does not exist");
