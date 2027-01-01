@@ -21,6 +21,7 @@ docker pull mongodb/mongodb-atlas-local:8.0.28
 | `--keep-db` | Leaves the database container running, so the next run starts faster |
 | `--no-build` | Uses the bot as it was last built |
 | `--log` | Prints the bot's whole log at the end |
+| `--serve` | Runs no scenarios. Prints the bot's address and login cookies of the made-up people, and keeps running until the input ends. To try the web page with the real bot |
 
 ## How it works
 

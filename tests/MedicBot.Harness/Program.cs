@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using MedicBot.Harness;
 
-// Usage: dotnet run --project tests/MedicBot.Harness [-- [--filter text] [--keep-db] [--no-build] [--log]]
+// Usage: dotnet run --project tests/MedicBot.Harness [-- [--filter text] [--keep-db] [--no-build] [--log] [--serve]]
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 if (args is [FakeListener.Argument, var harnessUrl])
 {
@@ -10,7 +10,7 @@ if (args is [FakeListener.Argument, var harnessUrl])
 }
 
 string? filter = null;
-bool keepDatabase = false, build = true, showLog = false;
+bool keepDatabase = false, build = true, showLog = false, serve = false;
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -19,8 +19,9 @@ for (var i = 0; i < args.Length; i++)
         case "--keep-db": keepDatabase = true; break;
         case "--no-build": build = false; break;
         case "--log": showLog = true; break;
+        case "--serve": serve = true; break;
         default:
-            Console.Error.WriteLine($"Unknown option: {args[i]}\nOptions: --filter <text>, --keep-db, --no-build, --log");
+            Console.Error.WriteLine($"Unknown option: {args[i]}\nOptions: --filter <text>, --keep-db, --no-build, --log, --serve");
             return 2;
     }
 }
@@ -44,6 +45,20 @@ if (build && !await BuildAsync(botProject))
 await using var database = await databaseTask;
 await using var world = await World.CreateAsync(database, botDll, hooksDll, sandbox);
 Console.WriteLine($"Ready after {total.Elapsed.TotalSeconds:0.0} s\n");
+
+if (serve)
+{
+    await world.ResetAsync();
+    await world.Discord.MoveAsync(world.Alice, world.Home, World.Voice);
+    await world.SetPointsAsync(world.Alice, 500);
+    var cookies = new[] { world.Alice, world.Bob, world.BotOwner }.ToDictionary(u => u.Name,
+        u => $"{LoginCookie.Name}={LoginCookie.Create(world.Bot, u, DateTimeOffset.UtcNow, TimeSpan.FromDays(1))}");
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { url = world.Bot.Url, cookies }));
+    await Console.In.ReadToEndAsync();
+    await File.WriteAllTextAsync(Path.Combine(sandbox, "bot.log"), world.FullLog);
+    Console.WriteLine($"Bot log: {Path.Combine(sandbox, "bot.log")}");
+    return 0;
+}
 
 var failures = new List<string>();
 var passed = 0;

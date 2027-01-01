@@ -148,7 +148,7 @@ public partial class AudioManager
         if (names.Length > 0 && _audioRepository.FindTakenName(names, except) is { } taken)
         {
             Log.Warning("An AudioTrack with the name {AudioName} already exists", taken);
-            throw new AudioTrackExistsException($"An AudioTrack with the name {taken} already exists.");
+            throw new AudioTrackExistsException($"A sound with the name {taken} already exists.");
         }
     }
 
